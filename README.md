@@ -1,5 +1,7 @@
 # MonarcasBot
 
+**Português** · [English](README.en.md)
+
 Bot de RPG para WhatsApp com criação de personagens, missões, duelos, dungeons, raids e economia. Também inclui figurinhas e efeitos para mídias comuns, sorteios e dados.
 
 ## Executar
@@ -23,7 +25,7 @@ Faça o pareamento pelo menu **Aparelhos conectados** do WhatsApp e use `.menu` 
 | `.fig` | Converter imagem ou vídeo comum em figurinha |
 | `.dado` | Rolar um dado |
 
-O motor do RPG fica em `src/engine/`. Os comandos são organizados em `src/comandos/`. A renderização de algumas batalhas usa o serviço [Monarcas API](https://github.com/Thz081/monarcas-api).
+O motor do RPG fica em `src/engine/`. Os comandos são organizados em `src/comandos/`. A renderização de algumas batalhas usa o serviço [Monarcas API](https://github.com/tacyohenrique/monarcas-api).
 
 Os comandos de mídia processam arquivos comuns. Mensagens de visualização única ficam fora desse fluxo.
 
