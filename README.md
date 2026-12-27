@@ -32,3 +32,5 @@ Os comandos de mídia processam arquivos comuns. Mensagens de visualização ún
 Use `.dado` ou `.roll` para jogar um dado de seis lados. Para escolher a quantidade, use `.dado 20`, `.roll 20` ou `.d20`. As três formas aceitam inteiros de 2 a 1000.
 
 Com Node.js 22, rode `npm test` na raiz. A suíte usa um socket simulado e dispensa instalação das dependências do WhatsApp, sessão e pareamento. O Actions também verifica a sintaxe de `index.js` e dos módulos em `src/`.
+
+[Trello público](https://trello.com/b/vBWJFeCv)
