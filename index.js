@@ -51,6 +51,7 @@ if (!GLOBAL_CONFIG || !GLOBAL_CONFIG.NUMERO_DONO) {
 
 // 7. IMPORTAÇÃO DOS MÓDULOS LOCAIS
 const { CLIMAS } = require('./src/dados/constantes');
+const { desembrulhar, tratarLote } = require('./src/mensagens');
 
 // Comandos Modularizados - RPG
 const { comandosAdmin }      = require('./src/comandos/admin');
@@ -132,6 +133,8 @@ async function start() {
             browser: ["Monarcas RPG", "Termux", "5.2"]
         });
 
+        let conectadoEm = Date.now();
+
         sock.ev.on('creds.update', saveCreds);
 
         // CONEXÃO
@@ -144,6 +147,7 @@ async function start() {
             }
             
             if (connection === 'open') {
+                conectadoEm = Date.now();
                 isStarting = false;
                 if (reconnectTimer) {
                     clearTimeout(reconnectTimer);
@@ -184,10 +188,10 @@ async function start() {
         });
 
         // ESCUTA DE MENSAGENS
-        sock.ev.on('messages.upsert', async m => {
+        sock.ev.on('messages.upsert', m => tratarLote(m.messages, conectadoEm, tratarMensagem));
+
+        async function tratarMensagem(msg) {
             try {
-                if (!Array.isArray(m.messages) || m.messages.length === 0) return;
-                const msg = m.messages[0];
                 if (!msg.message || msg.key.remoteJid === 'status@broadcast' ||
                     msg.message.protocolMessage || isRestrictedMedia(msg.message)) return;
 
@@ -224,7 +228,7 @@ async function start() {
                 const contextInfo = msgContent.extendedTextMessage?.contextInfo ||
                                     msgContent.imageMessage?.contextInfo ||
                                     msgContent.videoMessage?.contextInfo || null;
-                const quotedMessage = contextInfo?.quotedMessage || null;
+                const quotedMessage = desembrulhar(contextInfo?.quotedMessage) || null;
                 let quotedMsg = null;
                 let quotedType = null;
 
@@ -378,7 +382,7 @@ async function start() {
                 logger.error("❌ ERRO NO PROCESSAMENTO DE MENSAGEM: " + err.message);
                 console.error(err.stack); // SEMPRE mostra o stack trace completo
             }
-        });
+        }
 
     } catch (err) {
         isStarting = false;
