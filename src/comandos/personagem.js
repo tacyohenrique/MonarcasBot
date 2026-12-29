@@ -1,5 +1,5 @@
 // 📂 src/comandos/personagem.js
-const fs = require('fs-extra');
+const { salvarJogadores } = require('../engine/jogadores');
 const { PETS_DATA, CLASSES, RECEITAS, LOOT_ITEMS } = require('../dados/constantes');
 const { calcularStatus } = require('../engine/sistemas');
 
@@ -91,7 +91,7 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
         };
 
         msg += `\n🗡️ Você agora empunha: *${equipData.nome}*!`;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         
         return sock.sendMessage(from, { text: msg });
     }
@@ -115,10 +115,12 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
         
         // Recalcula Status pra atualizar HP/MP Max na hora
         let s = calcularStatus(p, climaGlobal);
-        p.hp = s.maxHp; 
-        p.mp = s.maxMp;
+        if (!p.combate?.ativo) {
+            p.hp = s.maxHp;
+            p.mp = s.maxMp;
+        }
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         await sock.sendMessage(from, {text:`💪 *TREINO PESADO!* +${qtd} em ${attr.toUpperCase()}`});
         return true;
     }
@@ -156,7 +158,7 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
                  let s = calcularStatus(p, climaGlobal);
                  p.hp = s.maxHp; p.mp = s.maxMp;
             }
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             let msg = `💪 Você suou a camisa! +${xpGanha} XP. (Pagou ${custoTotal}g)`;
             if (upou > 0) msg += `\n🎉 LEVEL UP! Você subiu ${upou} nível(is)! (Nvl ${p.nivel})`;
             return sock.sendMessage(from, {text: msg});
@@ -188,7 +190,7 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
             p.pontos += qtd;
             p.pontos_comprados = comprados + qtd; // Salva o novo total
             
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, {text:`🧠 Sua mente expandiu!\n\nVocê pagou *${custoTotal}g* por *+${qtd} Ponto(s)* Livre(s).\nVocê agora tem ${p.pontos} pontos para distribuir!`});
         }
 
@@ -225,6 +227,7 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
     
     // 🔄 --- REBIRTH (RENASCIMENTO) ---
     if (command === 'rebirth' || command === 'renascer') {
+        if (p.combate?.ativo || p.dungeon_estado) return sock.sendMessage(from, { text: "Finalize a luta ou a masmorra antes de renascer." });
         // Títulos por Rebirth
         const TITULOS_REBIRTH = {
             0: "Viajante",
@@ -330,7 +333,7 @@ ${podeRenascer ? "👉 Digite *.rebirth confirmar* pra executar!" : ""}` });
         p.hp = s.maxHp;
         p.mp = s.maxMp;
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         
         return sock.sendMessage(from, { text: 
 `✨🌀 *RENASCIMENTO CONCLUÍDO!* 🌀✨

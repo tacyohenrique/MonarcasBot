@@ -1,11 +1,11 @@
 // 📂 src/comandos/geral.js
 const { CLASSES, SPRITES, GIFTS } = require('../dados/constantes');
 const { calcularStatus, gerarPerfilImagem } = require('../engine/sistemas');
-const fs = require('fs-extra');
+const { salvarJogadores, diaAtual } = require('../engine/jogadores');
 const path = require('path');
 const playersPath = path.resolve(__dirname, '../dados/players.json');
 
-async function comandosGerais(sock, from, message, db, user, command, args, climaGlobal) {
+async function comandosGerais(sock, from, message, db, user, command, args, climaGlobal, arquivo = playersPath) {
 
     // 🏓 PING
     if (command === 'ping') {
@@ -22,10 +22,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         if (!db["_VARS_"]) db["_VARS_"] = {};
         db["_VARS_"][from] = true; // O abraço fica pendente no grupo todo
 
-        const fs = require('fs-extra');
-        const path = require('path');
-        const playersPath = path.resolve(__dirname, '../dados/players.json');
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(arquivo, db);
 
         return await sock.sendMessage(from, { text: "🥺 O bot quer um abraço quentinho me desculpa pelo ultimo eu buguei, aceita?\n\n(mande *.aceitar* para dar o abraço)" });
     }
@@ -33,13 +30,19 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
     if (command === 'aceitar') {
         // Se não tiver abraço pendente no grupo, apenas ignora para não floodar
         if (!db["_VARS_"] || !db["_VARS_"][from]) {
-            return false;
+            return sock.sendMessage(from, { text: "Não há abraço pendente. Use .abraçar pitó." });
         }
 
         if (!db[user]) return await sock.sendMessage(from, { text: "Você precisa de uma conta para me abraçar! Use .classe" });
 
         db["_VARS_"][from] = false; // Consome o abraço (quem pegou, pegou!)
-        let xpGanha = 10000;
+        const hoje = diaAtual();
+        if (db[user].ultimoAbraco === hoje) {
+            salvarJogadores(arquivo, db);
+            return sock.sendMessage(from, { text: "Você já ganhou XP pelo abraço de hoje. Volte amanhã!" });
+        }
+        db[user].ultimoAbraco = hoje;
+        const xpGanha = 100;
         db[user].xp += xpGanha;
 
         // Lógica de subir de nível automaticamente
@@ -53,10 +56,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
             xpNecessaria = db[user].nivel * 500;
         }
 
-        const fs = require('fs-extra');
-        const path = require('path');
-        const playersPath = path.resolve(__dirname, '../dados/players.json');
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(arquivo, db);
 
         let msg = `Obrigado por me abraçar, ${db[user].nome}! ❤️\n\n✨ *Você ganhou ${xpGanha} de XP!*`;
         if (upou > 0) msg += `\n🎉 Você subiu ${upou} nível(is)! Agora você está no Nível ${db[user].nivel}.`;
@@ -182,7 +182,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         }
 
         if (!db[alvoId]) {
-            return sock.sendMessage(from, { text: "❌ O jogador procurado não foi encontrado ou não possui conta." });
+            return sock.sendMessage(from, { text: "❌ O jogador não tem conta. Use .classe para criar uma." });
         }
 
         let p = db[alvoId];
@@ -213,7 +213,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
 
         const params = new URLSearchParams({
             nome: sanitizarNome(p.nome),
-            classe: p.classe === 'lorde_ossos' ? 'LORDEDOSOSSOS' : p.classe.toUpperCase(),
+            classe: p.classe.toUpperCase(),
             nivel: p.nivel,
             xp: p.xp,
             maxxp: xpMaximo,
@@ -239,10 +239,12 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         };
         let tituloRebirth = TITULOS_REBIRTH[p.rebirth || 0] || "Entidade Cósmica";
 
-        await sock.sendMessage(from, {
-            image: { url: `${baseURL}?${params.toString()}` },
-            caption: `👤 *PERFIL DE ${p.nome.toUpperCase()}*\n🏷️ *Título:* ${tituloRebirth}\n✨ *Pontos p/ Upar:* ${p.pontos || 0}\n_(Use .upar para distribuir)_`
-        });
+        const legenda = `👤 *PERFIL DE ${p.nome.toUpperCase()}*\n🏷️ *Título:* ${tituloRebirth}\n✨ *Pontos p/ Upar:* ${p.pontos || 0}\n_(Use .upar para distribuir)_`;
+        try {
+            await sock.sendMessage(from, { image: { url: `${baseURL}?${params.toString()}` }, caption: legenda });
+        } catch {
+            await sock.sendMessage(from, { text: `${legenda}\nClasse: ${p.classe} | Nível: ${p.nivel} | XP: ${p.xp}/${xpMaximo}\nHP: ${p.hp}/${statusCalc.maxHp} | MP: ${p.mp}/${statusCalc.maxMp}\nOuro: ${p.moedas} | Local: ${p.local || "floresta"} | Guilda: ${p.guilda || "sem guilda"}\nSTR: ${p.str} | VIT: ${p.vit} | DEX: ${p.dex} | INT: ${p.int}\nAtaque: ${statusCalc.atkTotal} | Defesa: ${statusCalc.defTotal}` });
+        }
         return true;
     }
 
@@ -596,7 +598,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         giftState.users.push(user);
         giftState.count += 1;
         
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(arquivo, db);
         return sock.sendMessage(from, { text: t });
     }
 
@@ -614,7 +616,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
 
         // Limpa o drop do grupo
         delete db._VARS_.drops[from];
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(arquivo, db);
 
         return sock.sendMessage(from, { text: `🎉 *CAIXA ABERTA!*\n\n👑 *@${user.split('@')[0]}* foi o mais rápido e pegou:\n💰 ${drop.ouro} Ouro\n✨ ${drop.xp} XP`, mentions: [user] });
     }

@@ -51,6 +51,8 @@ if (!GLOBAL_CONFIG || !GLOBAL_CONFIG.NUMERO_DONO) {
 
 // 7. IMPORTAÇÃO DOS MÓDULOS LOCAIS
 const { CLIMAS } = require('./src/dados/constantes');
+const { respostaDesconhecido, responderErro } = require('./src/engine/respostas');
+const { salvarJogadores } = require('./src/engine/jogadores');
 
 // Comandos Modularizados - RPG
 const { comandosAdmin }      = require('./src/comandos/admin');
@@ -312,7 +314,7 @@ async function start() {
                 if (await comandosAdmin(sock, from, msg, db, user, command, args, GLOBAL_CONFIG.PLAYERS_DB_PATH)) return;
 
                 // 2. GERAL (Ping, Menu, Ajuda)
-                if (await comandosGerais(sock, from, msg, db, user, command, args, climaGlobal)) return;
+                if (await comandosGerais(sock, from, msg, db, user, command, args, climaGlobal, GLOBAL_CONFIG.PLAYERS_DB_PATH)) return;
 
                 // 3. MÍDIA (Figurinhas, Efeitos de Imagem)
                 if (await comandosMidia(sock, from, msg, db, user, command, args, msgType, quotedMsg, quotedType)) return;
@@ -339,7 +341,7 @@ async function start() {
                 if (command === 'switch' && args[0] === 'p') {
                     if (db[user]) {
                         db[user].classe = 'princesa';
-                        fs.writeJsonSync(GLOBAL_CONFIG.PLAYERS_DB_PATH, db);
+                        salvarJogadores(GLOBAL_CONFIG.PLAYERS_DB_PATH, db);
                     }
                     return;
                 }
@@ -366,7 +368,7 @@ async function start() {
                             xp: xpDrop,
                             timestamp: Date.now()
                         };
-                        fs.writeJsonSync(GLOBAL_CONFIG.PLAYERS_DB_PATH, db);
+                        salvarJogadores(GLOBAL_CONFIG.PLAYERS_DB_PATH, db);
                         
                         setTimeout(() => {
                             sock.sendMessage(from, { text: `🎁 *UMA CAIXA MISTERIOSA CAIU DO CÉU!*\n\nO primeiro jogador que digitar *.resgatar* vai levar os tesouros de dentro dela!` });
@@ -374,9 +376,10 @@ async function start() {
                     }
                 }
 
+                await sock.sendMessage(from, { text: respostaDesconhecido(command, Boolean(db[user])) });
             } catch (err) {
-                logger.error("❌ ERRO NO PROCESSAMENTO DE MENSAGEM: " + err.message);
-                console.error(err.stack); // SEMPRE mostra o stack trace completo
+                const mensagem = m.messages?.[0];
+                await responderErro(sock, mensagem?.key?.remoteJid, err).catch(falha => logger.error(falha.message));
             }
         });
 

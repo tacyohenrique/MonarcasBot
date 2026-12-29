@@ -1,5 +1,6 @@
 // 📂 src/comandos/economia.js
 const fs = require('fs-extra');
+const { salvarJogadores } = require('../engine/jogadores');
 const { ITENS, POCOES, PETS_DATA, PRECOS } = require('../dados/constantes'); 
 
 async function comandosEconomia(sock, from, message, db, user, command, args, playersPath) {
@@ -43,7 +44,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             if (!db[user].materiais) db[user].materiais = {};
             db[user].materiais[tipo] = (db[user].materiais[tipo] || 0) + qtd;
             
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `🎉 Você comprou ${qtd}x *${pocao.nome}* por ${custoTotal}g!\n👉 Guardada na mochila. Use com \`.usar ${tipo}\`.` });
         }
         
@@ -68,7 +69,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
         let petNovo = PETS_DATA[sorteado];
 
         db[user].pet = sorteado; // Equipa o pet
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
 
         return sock.sendMessage(from, { text: `🎉 *PARABÉNS!* O ovo chocou...\n\nVocê ganhou um *${petNovo.nome}*!\n${petNovo.desc}` });
     }
@@ -92,7 +93,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             if (db[user].moedas < valor) return sock.sendMessage(from, { text: "❌ Ouro insuficiente na mão." });
             db[user].moedas -= valor;
             db[user].banco += valor;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `✅ Depositou ${valor}g no cofre.` });
         }
 
@@ -100,7 +101,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             if (db[user].banco < valor) return sock.sendMessage(from, { text: "❌ Ouro insuficiente no cofre." });
             db[user].banco -= valor;
             db[user].moedas += valor;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `✅ Sacou ${valor}g para a carteira.` });
         }
     }
@@ -129,7 +130,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
         db[user].moedas -= valor;
         db[destinatario].moedas += valor;
         
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         
         // Pega o nome de quem recebeu pra ficar bonito
         let nomeDest = db[destinatario].nome || "Desconhecido";
@@ -175,10 +176,10 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             if (escolha === resultado) {
                 let premio = valor * 2;
                 db[user].moedas += premio;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: `🪙 Deu *${resultado.toUpperCase()}*! Ganhou ${premio}g! 🎉` });
             } else {
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: `🪙 Deu *${resultado.toUpperCase()}*... Você perdeu.` });
             }
         }
@@ -190,7 +191,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
 
             // Cobra a aposta antes pra garantir
             db[user].moedas -= valor;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
 
             // 1. ROLA O PRIMEIRO DADO
             let d1 = Math.floor(Math.random() * 6) + 1;
@@ -200,6 +201,10 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
 
             // 2. PAUSA DRAMÁTICA DE 2 SEGUNDOS
             await new Promise(r => setTimeout(r, 2500));
+
+            // O suspense permite que outros comandos alterem o saldo e o inventário.
+            const atual = fs.readJsonSync(playersPath);
+            if (!atual[user]) return sock.sendMessage(from, { text: "Conta indisponível para concluir a aposta." });
 
             // 3. ROLA O SEGUNDO DADO E CALCULA
             let d2 = Math.floor(Math.random() * 6) + 1;
@@ -218,7 +223,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
 
             if (escolha === resultado) {
                 let premio = valor * 2;
-                db[user].moedas += premio;
+                atual[user].moedas += premio;
                 msg += `🎉 *VITÓRIA!* Deu ${resultado.toUpperCase()}!\n💰 Você ganhou ${premio}g!`;
             } else if (soma === 7) {
                 msg += `💸 *7 DA SORTE (DA CASA)*. O Goblin riu da sua cara.`;
@@ -227,7 +232,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             }
             
             // Salva o resultado final (ganho ou perda já computado)
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, atual);
             return sock.sendMessage(from, { text: msg });
         }
 
@@ -255,7 +260,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
                 msg += `💩 Você apostou no ${escolha} e ele comeu poeira.`;
             }
 
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: msg });
         }
     }
@@ -285,7 +290,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             }
             if (lucro === 0) return sock.sendMessage(from, { text: "❌ Nada de valor para vender." });
             db[user].moedas += lucro;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `💰 *VENDA TOTAL*\nVocê vendeu: ${relatorio}\nLucro: +${lucro} Ouro` });
         }
 
@@ -299,7 +304,7 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
         if (mat[item] <= 0) delete mat[item];
         
         db[user].moedas += valor;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         await sock.sendMessage(from, { text: `🤝 Vendido ${qtd}x ${item} por ${valor} Ouro.` });
         return true;
     }

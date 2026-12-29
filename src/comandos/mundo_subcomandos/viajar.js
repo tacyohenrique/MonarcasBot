@@ -1,10 +1,13 @@
 // 📂 src/comandos/mundo_subcomandos/viajar.js
-const fs = require("fs-extra");
+const { salvarJogadores } = require('../../engine/jogadores');
 const { LOCAIS } = require("../../dados/constantes");
 
 async function viajar(sock, from, message, db, user, args, playersPath) {
     let p = db[user];
     if (!p) return false;
+    if (p.combate?.ativo || p.dungeon_estado) {
+        return sock.sendMessage(from, { text: "Finalize a luta ou a masmorra antes de continuar." });
+    }
 
     if (!args[0]) {
         let t = `🗺️ *MAPA DO MUNDO*\n\n📍 *Local Atual:* ${(p.local || 'floresta').toUpperCase()}\n\n`;
@@ -31,7 +34,7 @@ async function viajar(sock, from, message, db, user, args, playersPath) {
     }
 
     p.local = dest;
-    fs.writeJsonSync(playersPath, db);
+    salvarJogadores(playersPath, db);
     return sock.sendMessage(from, { text: `🚶 *Viajou para ${LOCAIS[dest].nome}!*\nUse *.explorar* para encontrar monstros.` });
 }
 

@@ -29,7 +29,12 @@ const { quests } = require('./mundo_subcomandos/quests');
 
 async function comandosMundo(sock, from, message, db, user, command, args, climaGlobal, playersPath) {
     let p = db[user];
-    if (!p) return false;
+    if (!p) {
+        if (["inv", "inventario", "dungeon", "masmorra", "torre", "viajar", "raid", "pvp", "duelo"].includes(command)) {
+            return sock.sendMessage(from, { text: "Crie sua conta primeiro com .classe." });
+        }
+        return false;
+    }
 
     switch (command) {
         case "dungeon":

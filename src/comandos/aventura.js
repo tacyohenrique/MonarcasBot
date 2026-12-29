@@ -1,5 +1,5 @@
 // 📂 src/comandos/aventura.js
-const fs = require('fs-extra');
+const { salvarJogadores } = require('../engine/jogadores');
 const { MOBS, ITENS, POCOES, SKILLS, LOCAIS, CLASSES, CLASS_SKILLS, SKILL_TREE } = require('../dados/constantes');
 const { calcularStatus, renderizarBatalha, renderizarDungeon } = require('../engine/sistemas');
 
@@ -24,16 +24,19 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 
                 let buffer = await renderizarBatalha(p, c.inimigo, c.hpInimigo, c.maxHpInimigo, localImg, climaGlobal);
                 
+                if (!buffer) throw new Error("Imagem indisponível");
                 await sock.sendMessage(from, {
                     image: buffer,
                     caption: `⚠️ *VOCÊ JÁ ESTÁ EM LUTA!*\n\n👹 *${c.inimigo.toUpperCase()}* (HP: ${c.hpInimigo}/${c.maxHpInimigo})\n\n👇 *AÇÕES:*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`
                 });
             } catch (e) {
-                sock.sendMessage(from, { text: "⚠️ Você já está em luta! Use .atacar, .skill, .pocoes ou .fugir" });
+                const c = p.combate;
+                return sock.sendMessage(from, { text: `⚠️ Você já está em luta! ${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP. Sua vida: ${p.hp}. Use .atacar, .skill, .pocoes ou .fugir` });
             }
             return true;
         }
 
+        if (p.dungeon_estado) return sock.sendMessage(from, { text: "Você está em uma masmorra. Use .dungeon para continuar." });
         let area = LOCAIS[p.local];
         if (!area || !area.mobs) return sock.sendMessage(from, { text: "❌ Local vazio ou inválido." });
 
@@ -67,7 +70,7 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
 
         let stats = calcularStatus(p, climaGlobal);
         p.maxHp = stats.maxHp;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         await sock.sendMessage(from, { text: `🔍 Explorando *${area.nome}*...` });
 
         try {
@@ -102,8 +105,7 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
 
         // 🛑 CENÁRIO A: NÃO ESTÁ LUTANDO
         if (!p.combate || !p.combate.ativo) {
-            if (command === 'atacar' || command === 'fugir') return sock.sendMessage(from, { text: "❌ Você não está em batalha! Use .explorar." });
-            return true;
+            return sock.sendMessage(from, { text: "❌ Você não está em batalha! Use .explorar." });
         }
 
         // 🔥 CENÁRIO B: COMBATE
@@ -124,7 +126,7 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
 
             if (Math.random() < chanceFuga) {
                 delete p.combate;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "🏃💨 Você fugiu com sucesso!" });
             } else {
                 const mensagensFalha = [
@@ -334,6 +336,8 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 // ⚠️ AQUI ESTAVA O ERRO!
                 // NÃO AVANÇA SALA AUTOMATICAMENTE MAIS!
                 // O player tem que digitar .dungeon para avançar.
+                p.dungeon_estado.salaConcluida = true;
+                delete p.dungeon_estado.inimigoPendente;
                 extraMsg += `\n🚪 *CAMINHO LIVRE!*\n👉 Use *.dungeon* para ir para a Sala ${p.dungeon_estado.sala + 1}.`;
             }
 
@@ -443,7 +447,7 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
             }
 
             delete p.combate;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `🏆 *VITÓRIA!* \nInimigo: ${c.inimigo.toUpperCase()}\n+${ganhoXP} XP | +${ganhoOuro} Ouro${extraMsg}` });
         }
 
@@ -472,11 +476,11 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
         if (p.hp <= 0) {
             p.hp = 1; delete p.combate;
             if(p.dungeon_estado) delete p.dungeon_estado; // Perde dungeon se morrer
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `${log}\n☠️ *GAME OVER*...` });
         }
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
 
         // 🖼️ RENDERIZA A BATALHA
         try {
@@ -484,12 +488,13 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
             let localImg = c.isDungeonMob ? 'dungeon' : p.local;
             let buffer = await renderizarBatalha(p, c.inimigo, c.hpInimigo, c.maxHpInimigo, localImg, climaGlobal);
             
+            if (!buffer) throw new Error("Imagem de batalha indisponível");
             await sock.sendMessage(from, {
                 image: buffer,
                 caption: `⚔️ *COMBATE EM ANDAMENTO*\n\n${log}\n❤️ ${p.hp}/${s.maxHp}  |  💧 ${p.mp}/${s.maxMp}\n\n👇 *SUA VEZ!*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`
             });
         } catch (e) {
-            sock.sendMessage(from, { text: `${log}\n(Erro visual, continue jogando!)` });
+            return sock.sendMessage(from, { text: `⚔️ *COMBATE EM ANDAMENTO*\n${log}\n${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP\n❤️ ${p.hp}/${s.maxHp} | 💧 ${p.mp}/${s.maxMp}\n.atacar | .skill | .pocoes | .fugir` });
         }
         return true;
     }
@@ -523,7 +528,7 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
         p.mp = stats.maxMp;
         p.cd_curar = agora;
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         await sock.sendMessage(from, { text: "💚 *Curado!* HP e MP restaurados." });
         return true;
     }
@@ -573,20 +578,32 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
     if (command === 'usar') {
         if (!db[user]) return sock.sendMessage(from, { text: "❌ Crie sua conta com .classe primeiro." });
         let item = args[0]?.toLowerCase();
-        const qtdToUse = args[1] === undefined ? 1 : Number(args[1]);
+        let qtdToUse = args[1] === undefined ? 1 : Number(args[1]);
         if (!Number.isSafeInteger(qtdToUse) || qtdToUse < 1) return sock.sendMessage(from, { text: "❌ Informe uma quantidade inteira maior que zero." });
 
         let p = db[user];
         let s = calcularStatus(p, climaGlobal);
 
+        if (item === 'oleo_esquiva') qtdToUse = 1;
         if (!item) return sock.sendMessage(from, { text: "👉 Exemplo: .usar pocao_vida [quantidade]" });
+        let dadosPot = POCOES[item];
+        if (!dadosPot) return sock.sendMessage(from, { text: "❌ Este item não é usável." });
+
+        const permanente = ['atk_perm', 'def_perm'].includes(dadosPot.efeito);
+        const atributo = dadosPot.efeito === 'atk_perm' ? 'atk' : 'def';
+        const atual = p.buffs?.[atributo] || 0;
+        if (permanente) {
+            const disponiveis = Math.max(0, Math.ceil((500 - atual) / dadosPot.valor));
+            if (!disponiveis) return sock.sendMessage(from, { text: "Limite de 500 atingido. Você pode usar mais 0 elixires." });
+            qtdToUse = Math.min(qtdToUse, disponiveis);
+        }
         if (!p.materiais || !p.materiais[item] || p.materiais[item] < qtdToUse) {
             return sock.sendMessage(from, { text: `❌ Você não possui ${qtdToUse}x desse item na mochila.` });
         }
 
-        let dadosPot = POCOES[item];
-        if (!dadosPot) return sock.sendMessage(from, { text: "❌ Este item não é usável." });
-
+        if ((dadosPot.buff_atk || dadosPot.buff_def) && !p.combate?.ativo) {
+            return sock.sendMessage(from, { text: "Use esta poção durante uma batalha." });
+        }
         // EFEITOS
         let passivas = CLASSES[(p.classe || '').toLowerCase()]?.passiva_combate || {};
         if (dadosPot.cura_percent) {
@@ -665,41 +682,18 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 return sock.sendMessage(from, { text: "❌ Só use em batalha." });
             }
         }
-        else if (dadosPot.efeito === 'atk_perm') {
-            if (!p.buffs) p.buffs = { atk: 0, def: 0 };
-            let maxToAdd = 500 - (p.buffs.atk || 0);
-            if (maxToAdd <= 0) return sock.sendMessage(from, { text: "❌ Limite de força atingido (500)." });
-            
-            let possiblePots = Math.floor(maxToAdd / dadosPot.valor);
-            if (qtdToUse > possiblePots && possiblePots > 0) qtdToUse = possiblePots;
-            else if (possiblePots === 0) qtdToUse = 1;
-
-            let totalAdicionado = dadosPot.valor * qtdToUse;
-            if (p.buffs.atk + totalAdicionado > 500) totalAdicionado = 500 - p.buffs.atk;
-
-            p.buffs.atk = (p.buffs.atk || 0) + totalAdicionado;
-            sock.sendMessage(from, { text: `💪 +${totalAdicionado} ATK Permanente (usou ${qtdToUse}x ${dadosPot.nome})! Total: ${p.buffs.atk}/500` });
-        }
-        else if (dadosPot.efeito === 'def_perm') {
-            if (!p.buffs) p.buffs = { atk: 0, def: 0 };
-            let maxToAdd = 500 - (p.buffs.def || 0);
-            if (maxToAdd <= 0) return sock.sendMessage(from, { text: "❌ Limite de defesa atingido (500)." });
-            
-            let possiblePots = Math.floor(maxToAdd / dadosPot.valor);
-            if (qtdToUse > possiblePots && possiblePots > 0) qtdToUse = possiblePots;
-            else if (possiblePots === 0) qtdToUse = 1;
-
-            let totalAdicionado = dadosPot.valor * qtdToUse;
-            if (p.buffs.def + totalAdicionado > 500) totalAdicionado = 500 - p.buffs.def;
-
-            p.buffs.def = (p.buffs.def || 0) + totalAdicionado;
-            sock.sendMessage(from, { text: `🛡️ +${totalAdicionado} DEF Permanente (usou ${qtdToUse}x ${dadosPot.nome})! Total: ${p.buffs.def}/500` });
+        else if (permanente) {
+            p.buffs ??= {};
+            const ganho = Math.min(500 - atual, dadosPot.valor * qtdToUse);
+            p.buffs[atributo] = atual + ganho;
+            const restantes = Math.ceil((500 - p.buffs[atributo]) / dadosPot.valor);
+            sock.sendMessage(from, { text: `+${ganho} ${atributo.toUpperCase()} permanente. Usou ${qtdToUse}x ${dadosPot.nome}. Total: ${p.buffs[atributo]}/500. Ainda pode usar ${restantes}.` });
         }
 
         // Consome
         p.materiais[item] -= qtdToUse;
         if (p.materiais[item] <= 0) delete p.materiais[item];
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
 
         // Atualiza visual se estiver em combate
         if (p.combate && p.combate.ativo) {
