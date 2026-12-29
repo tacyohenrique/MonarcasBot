@@ -1,10 +1,13 @@
 // 📂 src/comandos/mundo_subcomandos/torre.js
-const fs = require("fs-extra");
+const { salvarJogadores } = require('../../engine/jogadores');
 const { MOBS } = require("../../dados/constantes");
 
 async function torre(sock, from, message, db, user, playersPath) {
     let p = db[user];
     if (!p) return false;
+    if (p.combate?.ativo || p.dungeon_estado) {
+        return sock.sendMessage(from, { text: "Finalize a luta ou a masmorra antes de continuar." });
+    }
 
     if (!p.torre) p.torre = 1;
     if (p.hp < 20) return sock.sendMessage(from, { text: "❌ Vida muito baixa para entrar na Torre!" });
@@ -56,7 +59,7 @@ async function torre(sock, from, message, db, user, playersPath) {
         gold: mobGold,
         isTorre: true
     };
-    fs.writeJsonSync(playersPath, db);
+    salvarJogadores(playersPath, db);
     return sock.sendMessage(from, { text: `🗼 *ENTRANDO NA TORRE...*\n\nAndar Atual: *${andar}*\nInimigo: *${nomeMob}*\nHP: ${mobHp} | ATK: ${mobAtk}\n\nPrepare-se! Use .atacar` });
 }
 

@@ -1,5 +1,5 @@
 // 📂 src/comandos/mundo_subcomandos/pvp.js
-const fs = require('fs-extra');
+const { diaAtual, salvarJogadores } = require('../../engine/jogadores');
 const { calcularStatus, renderizarBatalha } = require('../../engine/sistemas');
 
 // Convites pendentes (em memória — reseta com o bot)
@@ -97,9 +97,15 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
 
         convitesPendentes.delete(user);
 
-        await sock.sendMessage(from, {
-            text: `⚔️ *DUELO COMEÇANDO!*\n\n🔴 *${desafiante.nome}* vs 🔵 *${p.nome}*\n\n_Que vença o mais habilidoso!_`
-        });
+        const hoje = diaAtual();
+        const dupla = [user, convite.desafianteId].sort();
+        const limite = db._VARS_?.duelos;
+        if (limite?.dia === hoje && limite.duplas.includes(JSON.stringify(dupla))) {
+            return sock.sendMessage(from, { text: "Esta dupla já duelou hoje. Voltem amanhã." });
+        }
+        db._VARS_ ??= {};
+        if (limite?.dia !== hoje) db._VARS_.duelos = { dia: hoje, duplas: [] };
+        db._VARS_.duelos.duplas.push(JSON.stringify(dupla));
 
         const resultado = batalharPvP(desafiante, p, desafiante.nome, p.nome, climaGlobal);
         const nomeVenc = resultado.vencedor === 'A' ? desafiante.nome : p.nome;
@@ -109,13 +115,14 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
 
         // Prêmios: XP baseado no nível médio, ouro = 5% do bolso do perdedor
         const xpPremio = Math.max(30, Math.floor(((desafiante.nivel || 1) + (p.nivel || 1)) / 2 * 15));
-        const ouroPremio = Math.max(10, Math.floor((perdedorDados.moedas || 0) * 0.05));
+        const saldo = Math.max(0, perdedorDados.moedas || 0);
+        const ouroPremio = Math.min(saldo, Math.max(10, Math.floor(saldo * 0.05)));
 
         vencedorDados.xp = (vencedorDados.xp || 0) + xpPremio;
         vencedorDados.moedas = (vencedorDados.moedas || 0) + ouroPremio;
         perdedorDados.moedas = Math.max(0, (perdedorDados.moedas || 0) - ouroPremio);
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
 
         let msg = `━━━━━━━━━━━━━━━━\n${resultado.log}━━━━━━━━━━━━━━━━\n\n`;
         msg += `🏆 *VENCEDOR: ${nomeVenc}!*\n`;

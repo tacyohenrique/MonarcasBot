@@ -6,7 +6,7 @@ const { SPRITES, CLASSES, PETS_DATA } = require("../dados/constantes");
 function verificarIntegridade(p) {
     if (!p.str) p.str = 5; if (!p.int) p.int = 5; if (!p.dex) p.dex = 5; if (!p.vit) p.vit = 5;
     if (!p.moedas) p.moedas = 0; if (!p.xp) p.xp = 0; if (!p.materiais) p.materiais = {};
-    if (!p.mp) p.mp = 10;
+    if (p.mp == null) p.mp = 10;
     return p;
 }
 

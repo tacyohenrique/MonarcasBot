@@ -1,31 +1,50 @@
 // 📂 src/comandos/mundo_subcomandos/raid.js
-const fs = require("fs-extra");
+const { salvarJogadores } = require("../../engine/jogadores");
+const INTERVALO_RAID = 24 * 60 * 60 * 1000;
+const PREMIO_MAXIMO = 5000;
 const { calcularStatus } = require("../../engine/sistemas");
 
 async function raid(sock, from, message, db, user, args, playersPath, climaGlobal) {
+    if (args[0] === "ajuda") {
+        return sock.sendMessage(from, { text: ".raid invocar abre uma luta a cada 24 h. Use .raid atacar para participar e .raid para ver a vida do chefe. O prêmio depende do dano causado." });
+    }
     if (!db["_WORLD_BOSS_"] || !db["_WORLD_BOSS_"].ativo) {
+        const volta = db["_WORLD_BOSS_"]?.proximaInvocacao || 0;
+        if (volta > Date.now()) {
+            const horario = new Date(volta).toLocaleString("pt-BR", { timeZone: "America/Recife" });
+            return sock.sendMessage(from, { text: `O Titã volta em ${horario} (Recife).` });
+        }
         if (args[0] === "invocar") {
+            if (!db[user]) return sock.sendMessage(from, { text: "Crie sua conta com .classe primeiro." });
             db["_WORLD_BOSS_"] = {
                 ativo: true,
                 nome: "👹 TITÃ COLOSSAL",
                 hp: 1000000,
                 maxHp: 1000000,
                 atk: 500,
-                participantes: {}
+                participantes: {},
+                proximaInvocacao: Date.now() + INTERVALO_RAID,
+                porIdentificador: true
             };
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: "🚨 *ALERTA GLOBAL!* 🚨\n\nO 👹 *TITÃ COLOSSAL* APARECEU!\nHP: 1.000.000\n\nReúnam-se e digitem: *.raid atacar*" });
         }
         return sock.sendMessage(from, { text: "💤 O mundo está em paz. (Use .raid invocar)" });
     }
 
     let boss = db["_WORLD_BOSS_"];
+    // Apelidos antigos são ambíguos e não podem identificar o dono da recompensa.
+    if (!boss.porIdentificador) {
+        boss.participantes = {};
+        boss.porIdentificador = true;
+        boss.proximaInvocacao = Date.now() + INTERVALO_RAID;
+    }
 
     if (!args[0]) {
         let porcentagem = Math.floor((boss.hp / boss.maxHp) * 100);
         let barra = "🟥".repeat(Math.floor(porcentagem / 10)) + "⬜".repeat(10 - Math.floor(porcentagem / 10));
         let ranking = Object.entries(boss.participantes).sort((a, b) => b[1] - a[1]).slice(0, 3);
-        let topText = ranking.map((r, i) => `${i + 1}º ${r[0]} (${r[1]})`).join("\n");
+        let topText = ranking.map((r, i) => `${i + 1}º ${db[r[0]]?.nome || "Participante"} (${r[1]})`).join("\n");
         return sock.sendMessage(from, { text: `👹 *RAID GLOBAL*\n\nVida: ${barra} [${boss.hp}]\n\n🏆 *Destaques:*\n${topText || "Ninguém atacou ainda."}\n\n👉 Use: *.raid atacar*` });
     }
 
@@ -49,10 +68,11 @@ async function raid(sock, from, message, db, user, args, playersPath, climaGloba
         let danoBoss = Math.floor(boss.atk * (0.8 + Math.random() * 0.4));
         let danoRealBoss = Math.max(10, danoBoss - Math.floor(stats.defTotal / 2));
         
+        if (!boss.participantes[user]) danoRealBoss = Math.min(danoRealBoss, Math.max(0, p.hp - 1));
         p.hp -= danoRealBoss;
         if (p.hp <= 0) {
             p.hp = 0;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `💀 *VOCÊ FOI ESMAGADO PELO TITÃ!*\nEle te causou ${danoRealBoss} de dano e você morreu. Use .curar para voltar à luta.` });
         }
 
@@ -61,58 +81,31 @@ async function raid(sock, from, message, db, user, args, playersPath, climaGloba
         let isCrit = Math.random() < (stats.crit || 0.1);
         if (isCrit) dano = Math.floor(dano * 1.5);
 
+        dano = Math.min(boss.hp, dano);
         boss.hp -= dano;
-        if (!boss.participantes[p.nome]) boss.participantes[p.nome] = 0;
-        boss.participantes[p.nome] += dano;
+        boss.participantes[user] = (boss.participantes[user] || 0) + dano;
 
         if (boss.hp <= 0) {
-            boss.hp = 0;
             boss.ativo = false;
-            let ranking = Object.entries(boss.participantes).sort((a, b) => b[1] - a[1]);
             let msgFim = `💀 *O TITÃ CAIU!* 💀\n\n🏆 *RECOMPENSAS ENVIADAS:*\n`;
-
-            for (let idPlayer in db) {
-                if (idPlayer === "_WORLD_BOSS_") continue;
-                let jogador = db[idPlayer];
-                let danoCausado = boss.participantes[jogador.nome];
-                if (danoCausado && danoCausado > 0) {
-                    let rankPos = ranking.findIndex(r => r[0] === jogador.nome) + 1;
-                    let ouroGanho = 1000;
-                    let xpGanho = 2000;
-                    let itemDrop = "";
-
-                    if (rankPos === 1) {
-                        ouroGanho = 10000000; xpGanho = 1000000000; itemDrop = "caixa_secreta";
-                        jogador.buff_status_multi = 3; // +200% status = x3
-                        jogador.buff_status_ate = Date.now() + (48 * 60 * 60 * 1000); // 48 horas
-                        jogador.buff_xp_valor = 3; // +200% xp = x3
-                        jogador.buff_xp_ate = Date.now() + (48 * 60 * 60 * 1000);
-                        jogador.buff_ouro_valor = 3; // +200% ouro = x3
-                        jogador.buff_ouro_ate = Date.now() + (48 * 60 * 60 * 1000);
-                        msgFim += `🥇 *${jogador.nome}* (MVP!)\n🎁 *RECOMPENSAS DO MVP:*\n💰 10.000.000 Ouro\n✨ 1.000.000.000 XP\n📦 1x Caixa Secreta\n⚡ *BUFF COLOSSAL (48 HORAS):*\n📈 +200% em Vida, Mana, Atk e Def\n💰 +200% de Ouro em batalhas e missões\n✨ +200% de XP em batalhas e missões\n\n`;
-                    } else if (rankPos <= 3) {
-                        ouroGanho = 5000; xpGanho = 5000; itemDrop = "caixa_lendaria";
-                    } else {
-                        ouroGanho += Math.floor(danoCausado / 10);
-                    }
-
-                    jogador.moedas += ouroGanho;
-                    jogador.xp += xpGanho;
-                    if (itemDrop) {
-                        if (!jogador.materiais) jogador.materiais = {};
-                        jogador.materiais[itemDrop] = (jogador.materiais[itemDrop] || 0) + 1;
-                    }
-                }
+            const total = Object.values(boss.participantes).reduce((soma, valor) => soma + valor, 0);
+            for (const [id, danoCausado] of Object.entries(boss.participantes)) {
+                const jogador = db[id];
+                if (!jogador || danoCausado <= 0) continue;
+                const premio = Math.floor(PREMIO_MAXIMO * danoCausado / total);
+                jogador.moedas += premio;
+                jogador.xp += premio;
+                msgFim += `${jogador.nome}: ${premio} ouro e ${premio} XP\n`;
             }
-            delete db["_WORLD_BOSS_"];
-            fs.writeJsonSync(playersPath, db);
+            db["_WORLD_BOSS_"] = { ativo: false, proximaInvocacao: boss.proximaInvocacao };
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: msgFim });
         } else {
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `⚔️ *BATE-VOLTA COLOSSAL* ⚔️\n\n👹 O Titã te deu *${danoRealBoss}* de dano! (Seu HP: ${p.hp}/${stats.maxHp})\n🗡️ Você atacou e deu *${dano}*${isCrit ? " 💥" : ""}!\n\n❤️ HP do Boss: ${boss.hp} restantes.` });
         }
     }
-    return true;
+    return sock.sendMessage(from, { text: "Use .raid ajuda para ver os comandos." });
 }
 
 module.exports = { raid };

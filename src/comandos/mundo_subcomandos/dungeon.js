@@ -1,5 +1,5 @@
 // 📂 src/comandos/mundo_subcomandos/dungeon.js
-const fs = require('fs-extra');
+const { salvarJogadores } = require('../../engine/jogadores');
 const { DUNGEON_DATA, MOBS } = require('../../dados/constantes');
 
 // 🗺️ Pool de mobs por dungeon (sem o boss)
@@ -13,8 +13,9 @@ const DUNGEON_MOBS = {
 };
 
 // Inicia o combate para a sala atual
-async function iniciarSala(sock, from, p, db, playersPath) {
+async function iniciarSala(sock, from, p, db, playersPath, entrada) {
     const estado = p.dungeon_estado;
+    estado.salaConcluida = false;
     const isBoss = estado.sala >= estado.maxSalas;
 
     let mobName;
@@ -23,6 +24,8 @@ async function iniciarSala(sock, from, p, db, playersPath) {
 
     if (isBoss) {
         mobName = estado.boss;
+    } else if (estado.inimigoPendente) {
+        mobName = estado.inimigoPendente;
     } else {
         let roll = Math.random();
         if (roll < 0.20) {
@@ -61,12 +64,15 @@ async function iniciarSala(sock, from, p, db, playersPath) {
             msgEvento = `🪤 *Você pisou em uma Armadilha!*\n\n💔 Sofreu *${dano}* de dano!\nSua vida agora: ${p.hp}\n\n👉 *O caminho está livre.* Digite *.dungeon* para a próxima sala.`;
         }
         
-        fs.writeJsonSync(playersPath, db);
+        estado.salaConcluida = true;
+        salvarJogadores(playersPath, db);
+        if (entrada) await sock.sendMessage(from, { text: entrada });
 
         try {
             const { renderizarBatalha } = require('../../engine/sistemas');
             // Manda com hp do player pra renderizar certo
             const buffer = await renderizarBatalha(p, mobName, 100, 100, 'dungeon', 'ensolarado');
+            if (!buffer) throw new Error("Imagem indisponível");
             await sock.sendMessage(from, {
                 image: buffer,
                 caption: `🏰 ${salaLabel}\n\n${msgEvento}`
@@ -83,10 +89,11 @@ async function iniciarSala(sock, from, p, db, playersPath) {
     const baseMob = MOBS[mobName];
     if (!baseMob) {
         delete p.dungeon_estado;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `❌ Erro interno na dungeon. Estado resetado.` });
     }
 
+    estado.inimigoPendente = mobName;
     p.combate = {
         ativo: true,
         inimigo: mobName,
@@ -101,13 +108,15 @@ async function iniciarSala(sock, from, p, db, playersPath) {
         dropCaixa: isBoss ? estado.dropCaixa : null
     };
 
-    fs.writeJsonSync(playersPath, db);
+    salvarJogadores(playersPath, db);
+    if (entrada) await sock.sendMessage(from, { text: entrada });
 
     const bossAviso = isBoss ? `\n⚠️ *BOSS FINAL! Fuga impossível.*` : '';
 
     try {
         const { renderizarBatalha } = require('../../engine/sistemas');
         const buffer = await renderizarBatalha(p, mobName, baseMob.hp, baseMob.hp, 'dungeon', 'ensolarado');
+        if (!buffer) throw new Error("Imagem indisponível");
         await sock.sendMessage(from, {
             image: buffer,
             caption: `🏰 ${salaLabel}\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp} | ⚔️ ATK: ${baseMob.atk}${bossAviso}\n\n👇 .atacar | .skill | .fugir`
@@ -132,11 +141,12 @@ async function dungeon(sock, from, message, db, user, args, playersPath) {
     // ─── JÁ DENTRO DE UMA DUNGEON: avança sala ───
     if (p.dungeon_estado) {
         const estado = p.dungeon_estado;
-        estado.sala++;
+        if (estado.salaConcluida) estado.sala++;
+        estado.dificuldade ??= estado.id;
 
         if (estado.sala > estado.maxSalas) {
             delete p.dungeon_estado;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `✅ Essa dungeon já foi concluída!\nUse *.dungeon* para entrar em outra.` });
         }
         return await iniciarSala(sock, from, p, db, playersPath);
@@ -187,17 +197,15 @@ async function dungeon(sock, from, message, db, user, args, playersPath) {
 
     p.dungeon_estado = {
         id,
+        dificuldade: id,
         sala: 1,
         maxSalas: dg.salas,
         boss: dg.boss,
         dropCaixa: dg.drop
     };
 
-    await sock.sendMessage(from, {
-        text: `🏰 *ENTRANDO NA MASMORRA: ${id.toUpperCase()}*\n\n🗝️ Chave consumida!\n🚪 Salas: ${dg.salas}\n👹 Boss: ${dg.boss.toUpperCase()}\n💰 Recompensa: ${dg.drop.toUpperCase()}\n\n⚔️ Iniciando sala 1...`
-    });
+    return iniciarSala(sock, from, p, db, playersPath, `🏰 *ENTRANDO NA MASMORRA: ${id.toUpperCase()}*\n\n🗝️ Chave consumida!\n🚪 Salas: ${dg.salas}\n👹 Boss: ${dg.boss.toUpperCase()}\n💰 Recompensa: ${dg.drop.toUpperCase()}\n\n⚔️ Iniciando sala 1...`);
 
-    return await iniciarSala(sock, from, p, db, playersPath);
 }
 
 module.exports = { dungeon };
