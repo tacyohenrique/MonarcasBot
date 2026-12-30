@@ -254,13 +254,16 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         // Verifica se digitou a classe. Ex: .testeclasse mago
         if (!args[0]) return sock.sendMessage(from, { text: "❌ Digite o nome da classe! Exemplo: *.testeclasse guerreiro*" });
 
-        const classeTeste = args[0]; // Pega o que você digitou
+        const classeTeste = args[0].trim().toLowerCase();
+        if (classeTeste !== 'campones' && !Object.hasOwn(CLASSES, classeTeste)) {
+            return sock.sendMessage(from, { text: "❌ Classe desconhecida. Use .classe para conferir as classes disponíveis." });
+        }
 
         // Dados fictícios só para preencher as barras
         const params = new URLSearchParams({
             nome: "TESTE VISUAL",
             classe: classeTeste.toUpperCase(),
-            level: "99",
+            nivel: "99",
             xp: "500",
             maxxp: "1000",
             hp: "1000",
@@ -278,7 +281,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
 
         await sock.sendMessage(from, {
             image: { url: urlPreview },
-            caption: `🎨 *PREVIEW DA CLASSE: ${classeTeste.toUpperCase()}*\n\nSe o sprite apareceu, o sistema está 100%!`
+            caption: `🎨 *PREVIEW DA CLASSE: ${classeTeste.toUpperCase()}*\n\nDados fictícios. Confira se a imagem mostra a classe escolhida: a API pode usar um sprite padrão.`
         });
         return true;
     }

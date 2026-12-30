@@ -33,6 +33,7 @@ async function imageToSticker(buffer) {
  */
 async function videoToSticker(buffer) {
     const inputPath = path.join(TMP_DIR, `vid_${Date.now()}.mp4`);
+    let lastPath;
 
     // Configurações progressivas: cada pass é mais agressivo
     const passes = [
@@ -85,8 +86,7 @@ async function videoToSticker(buffer) {
 
         // Se nenhum pass funcionou, retorna o último resultado mesmo assim
         // (a checagem de tamanho nos comandos vai barrar se necessário)
-        const lastPath = path.join(TMP_DIR, `stk_final_${Date.now()}.webp`);
-        const lastPass = passes[passes.length - 1];
+        lastPath = path.join(TMP_DIR, `stk_final_${Date.now()}.webp`);
         await new Promise((resolve, reject) => {
             ffmpeg(inputPath)
                 .inputOptions([`-t`, `4`]) // Último recurso: só 4 segundos
@@ -113,6 +113,7 @@ async function videoToSticker(buffer) {
 
     } finally {
         if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
+        if (lastPath && fs.existsSync(lastPath)) fs.unlinkSync(lastPath);
     }
 }
 
@@ -166,6 +167,7 @@ async function comandosMidia(sock, from, msg, db, user, command, args, msgType, 
                 // Fallback: tenta o outro método
                 try {
                     const sticker = isVideo ? await imageToSticker(buffer) : await videoToSticker(buffer);
+                    if (sticker.length > 1024 * 1024) return sock.sendMessage(from, { text: "❌ Mídia muito pesada pra figurinha." });
                     await sock.sendMessage(from, { sticker });
                     return true;
                 } catch (e2) {
