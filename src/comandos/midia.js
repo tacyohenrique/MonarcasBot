@@ -32,8 +32,9 @@ async function imageToSticker(buffer) {
  * Multi-pass: tenta configurações progressivamente mais agressivas até caber em 1MB
  */
 async function videoToSticker(buffer) {
-    const inputPath = path.join(TMP_DIR, `vid_${Date.now()}.mp4`);
-    let lastPath;
+    // Cada conversão possui seu próprio diretório (inclusive com relógio idêntico).
+    const pastaConversao = fs.mkdtempSync(path.join(TMP_DIR, 'fig-'));
+    const inputPath = path.join(pastaConversao, 'entrada.mp4');
 
     // Configurações progressivas: cada pass é mais agressivo
     const passes = [
@@ -46,7 +47,7 @@ async function videoToSticker(buffer) {
         fs.writeFileSync(inputPath, buffer);
 
         for (const pass of passes) {
-            const outputPath = path.join(TMP_DIR, `stk_${Date.now()}_${pass.label}.webp`);
+            const outputPath = path.join(pastaConversao, `stk_${pass.label}.webp`);
             try {
                 await new Promise((resolve, reject) => {
                     ffmpeg(inputPath)
@@ -86,7 +87,7 @@ async function videoToSticker(buffer) {
 
         // Se nenhum pass funcionou, retorna o último resultado mesmo assim
         // (a checagem de tamanho nos comandos vai barrar se necessário)
-        lastPath = path.join(TMP_DIR, `stk_final_${Date.now()}.webp`);
+        const lastPath = path.join(pastaConversao, 'stk_final.webp');
         await new Promise((resolve, reject) => {
             ffmpeg(inputPath)
                 .inputOptions([`-t`, `4`]) // Último recurso: só 4 segundos
@@ -112,8 +113,7 @@ async function videoToSticker(buffer) {
         return finalBuffer;
 
     } finally {
-        if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
-        if (lastPath && fs.existsSync(lastPath)) fs.unlinkSync(lastPath);
+        fs.rmSync(pastaConversao, { recursive: true, force: true });
     }
 }
 
@@ -432,10 +432,14 @@ async function comandosMidia(sock, from, msg, db, user, command, args, msgType, 
         // É animada — Pipeline: Sharp (WebP→GIF) → FFmpeg (GIF→MP4)
         await sock.sendMessage(from, { react: { text: "⏳", key: msg.key } });
 
-        const gifPath = path.join(TMP_DIR, `stk_gif_${Date.now()}.gif`);
-        const mp4Path = path.join(TMP_DIR, `stk_mp4_${Date.now()}.mp4`);
+        let pastaConversao;
+        let gifPath;
 
         try {
+            pastaConversao = fs.mkdtempSync(path.join(TMP_DIR, 'tovid-'));
+            gifPath = path.join(pastaConversao, 'entrada.gif');
+            const mp4Path = path.join(pastaConversao, 'saida.mp4');
+
             // PASSO 1: Detecta a área de conteúdo (remove padding transparente/branco da fig)
             let cropOptions = null;
             try {
@@ -497,7 +501,7 @@ async function comandosMidia(sock, from, msg, db, user, command, args, msgType, 
         } catch (e) {
             console.error('Erro tovid pipeline:', e.message);
             // Fallback: tenta mandar o GIF direto se existir
-            if (fs.existsSync(gifPath)) {
+            if (gifPath && fs.existsSync(gifPath)) {
                 try {
                     const gifBuf = fs.readFileSync(gifPath);
                     await sock.sendMessage(from, {
@@ -517,8 +521,7 @@ async function comandosMidia(sock, from, msg, db, user, command, args, msgType, 
                 return sock.sendMessage(from, { text: "❌ Erro ao converter figurinha animada." });
             }
         } finally {
-            if (fs.existsSync(gifPath)) fs.unlinkSync(gifPath);
-            if (fs.existsSync(mp4Path)) fs.unlinkSync(mp4Path);
+            if (pastaConversao) fs.rmSync(pastaConversao, { recursive: true, force: true });
         }
     }
 

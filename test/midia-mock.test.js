@@ -6,11 +6,11 @@ const os = require('node:os');
 const vm = require('node:vm');
 const sharp = require('sharp');
 
-function ambiente(t, nome, { buffer, falhaDownload = false, conversoes = [] } = {}) {
+function ambiente(t, nome, { buffer, falhaDownload = false, conversoes = [], sincronizar = 0 } = {}) {
     const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'monarcas-midia-'));
     t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
     const temporarios = path.join(pasta, 'tmp');
-    const downloads = [], chamadas = [], mensagens = [];
+    const downloads = [], chamadas = [], mensagens = [], envios = [], pendentes = [];
     const ffmpeg = entrada => {
         const dados = { entrada, filtros: [], opcoes: [], formato: null };
         chamadas.push(dados);
@@ -23,9 +23,10 @@ function ambiente(t, nome, { buffer, falhaDownload = false, conversoes = [] } = 
             save: saida => {
                 dados.saida = saida;
                 dados.bytesEntrada = fs.readFileSync(entrada);
-                const resultado = conversoes[chamadas.length - 1] || Buffer.from('saida-ficticia');
+                const resultado = (typeof conversoes === 'function' ? conversoes(dados) : conversoes[chamadas.length - 1]) || Buffer.from('saida-ficticia');
                 // Emite o resultado somente depois de os listeners serem registrados.
-                queueMicrotask(() => {
+                // A barreira garante sobreposição real, sem depender da velocidade do Sharp.
+                const concluir = () => {
                     if (resultado instanceof Error) {
                         fs.writeFileSync(saida, 'arquivo-parcial');
                         listeners.get('error')(resultado);
@@ -33,7 +34,13 @@ function ambiente(t, nome, { buffer, falhaDownload = false, conversoes = [] } = 
                         fs.writeFileSync(saida, resultado);
                         listeners.get('end')();
                     }
-                });
+                };
+                if (sincronizar && chamadas.length <= sincronizar) {
+                    pendentes.push(concluir);
+                    if (pendentes.length === sincronizar) pendentes.splice(0).forEach(fn => queueMicrotask(fn));
+                } else {
+                    queueMicrotask(concluir);
+                }
                 return chain;
             },
             on: (evento, fn) => { listeners.set(evento, fn); return chain; }
@@ -43,8 +50,9 @@ function ambiente(t, nome, { buffer, falhaDownload = false, conversoes = [] } = 
     ffmpeg.setFfmpegPath = () => {};
     const sock = {
         sendMessage: async (destino, corpo) => {
-            assert.equal(destino, 'grupo-ficticio');
+            assert.match(destino, /^grupo-ficticio(?:-[AB])?$/);
             mensagens.push(corpo);
+            envios.push({ destino, corpo });
             return { key: { id: 'mensagem-ficticia' } };
         },
         updateMediaMessage: () => { throw Error('Download real proibido no teste'); }
@@ -62,8 +70,9 @@ function ambiente(t, nome, { buffer, falhaDownload = false, conversoes = [] } = 
                 assert.equal(options.reuploadRequest, sock.updateMediaMessage);
                 downloads.push(msg);
                 if (falhaDownload) throw Error('Sem rede (simulado)');
-                assert.ok(Buffer.isBuffer(buffer));
-                return buffer;
+                const dados = typeof buffer === 'function' ? buffer(msg) : buffer;
+                assert.ok(Buffer.isBuffer(dados));
+                return dados;
             }
         }
     };
@@ -76,13 +85,13 @@ function ambiente(t, nome, { buffer, falhaDownload = false, conversoes = [] } = 
     }, mod, mod.exports, path.join(pasta, 'src', 'comandos'));
     const executar = nome === 'audio' ? mod.exports.comandosAudio : mod.exports.comandosMidia;
     const chave = { remoteJid: 'grupo-ficticio', id: 'ficticia' };
-    const rodar = (cmd, args = [], atual = null, citado = null) => {
+    const rodar = (cmd, args = [], atual = null, citado = null, destino = chave.remoteJid) => {
         const msgType = atual?.type || 'text';
-        const msg = { key: chave, message: atual ? { [atual.type]: atual.body } : { conversation: '.' + cmd } };
-        return executar(sock, 'grupo-ficticio', msg, {}, 'jogador-ficticio', cmd, args, msgType, citado?.body, citado?.type);
+        const msg = { key: { ...chave, remoteJid: destino }, message: atual ? { [atual.type]: atual.body } : { conversation: '.' + cmd } };
+        return executar(sock, destino, msg, {}, 'jogador-ficticio', cmd, args, msgType, citado?.body, citado?.type);
     };
     const semTemporarios = () => assert.deepEqual(fs.readdirSync(temporarios), []);
-    return { rodar, mensagens, chamadas, downloads, semTemporarios, chave };
+    return { rodar, mensagens, envios, chamadas, downloads, semTemporarios, chave };
 }
 
 const imagem = { type: 'imageMessage', body: { mimetype: 'image/png' } };
@@ -212,4 +221,85 @@ test('fig imagem com fallback de vídeo recusa sticker superior a 1MB', async t 
     assert.equal(midia.mensagens.some(m => m.sticker), false);
     assert.match(midia.mensagens.at(-1).text, /pesada|pesado/i);
     midia.semTemporarios();
+});
+
+
+test('fig concorrente no mesmo milissegundo preserva os dois resultados e limpa somente os próprios temporários', { timeout: 5000 }, async t => {
+    t.mock.method(Date, 'now', () => 123456789);
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    const entradas = [Buffer.from('video-A'), Buffer.from('video-B')];
+    const saidas = [Buffer.from('sticker-A'), Buffer.from('sticker-B')];
+    const midia = ambiente(t, 'midia', {
+        buffer: msg => entradas[msg.message.videoMessage.fixture],
+        conversoes: dados => saidas[entradas.findIndex(b => b.equals(dados.bytesEntrada))], sincronizar: 2
+    });
+    const executar = fixture => midia.rodar('fig', [], { type: 'videoMessage', body: { ...video.body, fixture } }, null, 'grupo-ficticio-' + 'AB'[fixture]);
+    await Promise.all([executar(0), executar(1)]);
+    assert.equal(midia.chamadas.length, 2);
+    assert.equal(new Set(midia.chamadas.map(c => c.entrada)).size, 2);
+    assert.equal(new Set(midia.chamadas.map(c => c.saida)).size, 2);
+    assert.deepEqual(midia.chamadas.map(c => c.bytesEntrada.toString()).sort(), entradas.map(b => b.toString()).sort());
+    const entregas = midia.envios.filter(e => e.corpo.sticker);
+    assert.equal(entregas.length, 2);
+    for (const [i, saida] of saidas.entries()) {
+        assert.deepEqual(entregas.find(e => e.destino === 'grupo-ficticio-' + 'AB'[i]).corpo.sticker, saida);
+    }
+    midia.semTemporarios();
+});
+
+test('tovid concorrente isola GIF e MP4 com sucesso e erro no mesmo milissegundo', { timeout: 5000 }, async t => {
+    t.mock.method(Date, 'now', () => 123456789);
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    // Duas animações sintéticas de dois quadros, com cores diferentes.
+    const animar = async (a, b) => sharp(Buffer.concat([Buffer.alloc(16 * 16 * 3, a), Buffer.alloc(16 * 16 * 3, b)]), {
+        raw: { width: 16, height: 32, channels: 3, pageHeight: 16 }
+    }).webp({ delay: [100, 100], loop: 0 }).toBuffer();
+    const entradas = await Promise.all([animar(0x22, 0xcc), animar(0x99, 0x44)]);
+    for (const bytes of entradas) assert.ok(bytes.includes(Buffer.from('ANIM')));
+    const saida = Buffer.from('mp4-ficticio');
+    const gifs = await Promise.all(entradas.map(b => sharp(b, { animated: true }).gif().toBuffer()));
+    const midia = ambiente(t, 'midia', {
+        buffer: msg => entradas[msg.message.stickerMessage.fixture],
+        conversoes: dados => dados.bytesEntrada.equals(gifs[0]) ? saida : Error('FFmpeg falhou (simulado)'),
+        sincronizar: 2
+    });
+    const executar = fixture => midia.rodar('tovid', [], null, { type: 'stickerMessage', body: { ...figurinha.body, fixture } }, 'grupo-ficticio-' + 'AB'[fixture]);
+    await Promise.all([executar(0), executar(1)]);
+    assert.equal(midia.chamadas.length, 2);
+    assert.equal(new Set(midia.chamadas.map(c => c.entrada)).size, 2);
+    assert.equal(new Set(midia.chamadas.map(c => c.saida)).size, 2);
+    assert.ok(!midia.chamadas[0].bytesEntrada.equals(midia.chamadas[1].bytesEntrada));
+    const enviados = midia.envios.filter(e => e.corpo.video);
+    assert.equal(enviados.length, 2);
+    assert.deepEqual(enviados.find(e => e.destino === 'grupo-ficticio-A').corpo.video, saida);
+    const fallback = enviados.find(e => e.destino === 'grupo-ficticio-B').corpo;
+    assert.match(fallback.caption, /Fallback/);
+    assert.deepEqual(fallback.video, gifs[1]);
+    midia.semTemporarios();
+});
+
+
+test('áudio concorrente mantém cada resultado no destino correto e limpa somente os próprios temporários', { timeout: 5000 }, async t => {
+    t.mock.method(Date, 'now', () => 123456789);
+    t.mock.method(console, 'error', () => {});
+    const entradas = [Buffer.from('audio-A'), Buffer.from('audio-B')];
+    const saida = Buffer.from('mp3-A');
+    const a = ambiente(t, 'audio', {
+        buffer: msg => entradas[msg.message.audioMessage.fixture],
+        conversoes: dados => dados.bytesEntrada.equals(entradas[0]) ? saida : Error('FFmpeg falhou (simulado)'),
+        sincronizar: 2
+    });
+    const executar = fixture => a.rodar('reverse', [], { type: 'audioMessage', body: { ...audio.body, fixture } }, null, 'grupo-ficticio-' + 'AB'[fixture]);
+    await Promise.all([executar(0), executar(1)]);
+    assert.equal(a.chamadas.length, 2);
+    assert.equal(new Set(a.chamadas.map(c => c.entrada)).size, 2);
+    assert.equal(new Set(a.chamadas.map(c => c.saida)).size, 2);
+    const entregas = a.envios.filter(e => e.corpo.audio);
+    assert.equal(entregas.length, 1);
+    assert.equal(entregas[0].destino, 'grupo-ficticio-A');
+    assert.deepEqual(entregas[0].corpo.audio, saida);
+    assert.ok(a.envios.some(e => e.destino === 'grupo-ficticio-B' && /Erro ao aplicar efeito/.test(e.corpo.text || '')));
+    a.semTemporarios();
 });
