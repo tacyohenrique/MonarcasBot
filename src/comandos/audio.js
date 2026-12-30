@@ -41,8 +41,10 @@ async function baixarAudio(msg, sock) {
  * @returns {Promise<Buffer>} - Buffer do áudio processado
  */
 async function processarAudio(buffer, filters) {
-    const inputPath = path.join(TMP_DIR, `aud_in_${Date.now()}.ogg`);
-    const outputPath = path.join(TMP_DIR, `aud_out_${Date.now()}.mp3`);
+    // Isola pedidos concorrentes, mesmo iniciados no mesmo milissegundo.
+    const pastaConversao = fs.mkdtempSync(path.join(TMP_DIR, 'audio-'));
+    const inputPath = path.join(pastaConversao, 'entrada.ogg');
+    const outputPath = path.join(pastaConversao, 'saida.mp3');
 
     try {
         fs.writeFileSync(inputPath, buffer);
@@ -64,8 +66,7 @@ async function processarAudio(buffer, filters) {
         const result = fs.readFileSync(outputPath);
         return result;
     } finally {
-        if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
-        if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+        fs.rmSync(pastaConversao, { recursive: true, force: true });
     }
 }
 

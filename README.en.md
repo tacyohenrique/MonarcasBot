@@ -2,35 +2,93 @@
 
 [Português](README.md) · **English**
 
-WhatsApp RPG bot with character creation, quests, duels, dungeons, raids and an in-game economy. It also supports stickers, media effects, raffles and dice rolls.
+WhatsApp RPG bot with character creation, quests, duels, dungeons, raids and an in-game economy. It also supports stickers, image and audio effects, number draws and dice rolls.
 
 ## Run locally
 
-Use Node.js 22 or later. Copy `.env.example` to `.env` and set `NUMERO_DONO` to the full WhatsApp identifier of the bot owner.
+**Requirements:** Node.js 22 or later, npm, internet access and a WhatsApp account authorized to run the bot.
+
+1. At the repository root, copy `.env.example` to `.env` and configure the variables below.
+2. Install dependencies and start the bot:
 
 ```sh
 npm ci
 npm start
 ```
 
-Pair the bot through **Linked devices** in WhatsApp and enter `.menu` to see the commands. Session files go in `auth_info/`. Game data and permissions are stored in `src/dados/`.
+3. In the authorized WhatsApp account, open **Linked devices** and scan the QR code shown in the terminal. After pairing, enter `.menu` to see the commands.
 
-| Command | Action |
+The `npm run dev` command runs the bot with automatic restarts when code changes (Nodemon).
+
+### Configuration
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `NUMERO_DONO` | Yes | Full WhatsApp JID of the owner account, including its suffix. Do not use just the phone number. |
+| `LOG_LEVEL` | No | Use `debug` to enable additional diagnostic messages. The example uses `info`. |
+
+Commands use the `.` prefix. Technical settings in [src/config.js](src/config.js) include a rate limit of three requests per user in five seconds, a 30-minute weather-change interval and the RPG data path.
+
+Keep only one instance active per session. If the session is replaced (status 440) or manually logged out, automatic reconnection stops. Do not share the QR code, the `.env` file or session files.
+
+## Architecture
+
+- [index.js](index.js): Baileys WhatsApp connection, message parsing, command prefix, permissions, rate limiting and command dispatch.
+- [src/comandos/](src/comandos/): command modules organized by category, including world exploration subcommands.
+- [src/engine/](src/engine/): RPG rules, character stats and combat calculations, persistence and responses.
+- [src/dados/](src/dados/): game constants and local JSON files created at runtime.
+- **Media:** Sharp and FFmpeg process regular images, videos and audio. The bot ignores view-once messages and references to them.
+- **External rendering:** battles and dungeons request images from the `GET /api/batalha` endpoint of the separately hosted [Monarcas API](https://github.com/tacyohenrique/monarcas-api) on Vercel. Requests include the character name and attributes. The `.perfil` command uses `GET /api/teste` and also includes the WhatsApp profile-picture URL in the query (when available; otherwise it uses a default image). This information is sent to the external service to generate the image. Use non-identifying nicknames, authorized accounts and groups, and only request profiles of participants who have authorized this use. Text responses are available if rendering fails; game progress remains in the bot.
+
+### Local data
+
+| Path | Purpose |
 | --- | --- |
-| `.menu` | List available commands |
-| `.classe` | Pick a character class |
-| `.perfil` | Show status and attributes |
-| `.inv` | View inventory |
-| `.dungeon` | Enter a dungeon |
-| `.fig` | Convert a regular image or video into a sticker |
-| `.dado` | Roll a die |
+| `auth_info/` | Baileys session credentials. |
+| `src/dados/players.json` | Characters, progress and RPG state. |
+| `src/dados/permissoes.json` | Maintenance mode, access lists and blocks. |
+| `tmp/` | Temporary media-processing files. |
 
-The RPG engine lives in `src/engine/` and commands in `src/comandos/`. Some battles use [Monarcas API](https://github.com/tacyohenrique/monarcas-api) for rendering. Media commands exclude view-once messages.
+These files, along with `.env`, are ignored by Git. Keep private backups of game data and do not publish them in the repository.
 
-## Dice and local testing
+## Command catalog
 
-Use `.dado` or `.roll` for a six-sided die. For a different number of sides, use `.dado 20`, `.roll 20` or `.d20`. Each accepts integers from 2 to 1000.
+The commands below use their original spelling in the bot. Begin with `.classe` to create a character and use `.ajuda` for guidance. Some commands require an active character, a combat context or a replied-to message.
 
-Run `npm test` at the root with Node.js 22. Tests use a mock socket and require no WhatsApp dependencies, session or pairing. GitHub Actions also checks syntax in `index.js` and the modules in `src/`.
+| Category | Commands | Action |
+| --- | --- | --- |
+| General | `.menu`, `.ajuda`, `.help`, `.tutorial`, `.ping`, `.perfil`, `.gift`, `.resgatar` | Guide, status, gift codes and rewards. |
+| Social | `.classe`, `.setnick`, `.ranking`, `.guilda` | Create a character, change name, view rankings and manage guilds. |
+| Character | `.pet`, `.equipar`, `.upar`, `.treinar`, `.skills`, `.rebirth` | Companions, equipment, attributes, skills and rebirth. |
+| Adventure and combat | `.explorar`, `.atacar`, `.skill`, `.fugir`, `.curar`, `.pocoes`, `.usar` | Explore, fight, flee, heal and use consumables. |
+| World | `.inv`, `.mochila`, `.dungeon`, `.viajar`, `.torre`, `.clima`, `.raid`, `.abrir`, `.quests`, `.pvp`, `.duelo`, `.duelar` | Inventory, regions, quests, dungeons, bosses and player duels. |
+| Economy | `.loja`, `.banco`, `.depositar`, `.sacar`, `.pix`, `.doar`, `.apostar`, `.vender` | Buying, selling, banking, transfers and bets using **virtual** RPG gold, never real money. |
+| Gathering and crafting | `.minerar`, `.forjar`, `.lenhar`, `.pescar`, `.coletar`, `.alquimia` | Collect resources, forge equipment and make potions. |
+| Images and videos | `.fig`, `.toimg`, `.tovid`, `.togif`, `.blur`, `.cinza`, `.inverter`, `.espelhar`, `.girar`, `.quote` | Stickers, conversions, effects and quotes. |
+| Audio | `.grave`, `.agudo`, `.rapido`, `.lento`, `.bass`, `.eco`, `.reverse`, `.chipmunk`, `.demonio` | Effects applied to a replied-to audio message. |
+| Utilities | `.dado`, `.roll`, `.d20`, `.sorteio`, `.moeda`, `.escolher` | Dice rolls, number draws, coin flips and random option selection. |
+| Administration (owner) | `.terremoto`, `.matar`, `.reviver`, `.gm`, `.admin`, `.dar`, `.gold`, `.xp`, `.reiniciar`, `.manutencao`, `.dormir`, `.banir`, `.desbanir`, `.whitelist`, `.blockgroup`, `.unblockgroup` | RPG administration, maintenance and access-control tools. |
+
+Examples:
+
+- `.dado` or `.roll`: a six-sided die. `.dado 20`, `.roll 20` and `.d20` use 20 sides. Accepted side counts are integers from 2 to 1000.
+- `.pvp nickname` challenges a player and `.pvp aceitar` accepts an invitation. `.duelar` is a separate flow targeting the participant of the replied-to message.
+- Reply to a regular image with `.fig` or to a regular audio message with `.grave`.
+
+## Tests and CI
+
+With Node.js 22, run these commands at the repository root:
+
+```sh
+npm ci
+npm test
+npm run audit
+```
+
+The Node.js tests use a mock socket and synthetic data in temporary files. They cover utilities such as dice rolls and RPG regressions involving the economy, potions, raids, dungeons, PvP and responses. Media tests exercise synthetic images with real Sharp; WhatsApp, FFmpeg and external requests are mocked. Running them does not require an account configuration, session creation or a WhatsApp connection.
+
+The [CI workflow](.github/workflows/ci.yml) uses Node.js 22 to check syntax in `index.js` and the modules in `src/`, install dependencies from the lockfile and run `npm test` on pushes and PRs to `main`. Dependency auditing can be run separately with `npm run audit`.
+
+The mock-socket suite does not establish that pairing, message delivery, permissions, reconnection or media processing work in real WhatsApp conversations. Validate real integrations only in an authorized test account and group.
 
 [Public Trello board](https://trello.com/b/vBWJFeCv)
