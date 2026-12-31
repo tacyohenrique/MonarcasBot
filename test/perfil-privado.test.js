@@ -14,7 +14,7 @@ function fixture(t) {
     const db = lerJogadores(arquivo);
     const jogador = nome => ({ nome, classe:'mago', nivel:7, xp:0.5, moedas:321, hp:40, mp:21, vit:2, int:3, str:2, dex:3, local:'neblina', guilda:'Lua' });
     db[A] = jogador('Ayla'); db[B] = jogador('Bela'); db[C] = jogador('Belamar'); salvarJogadores(arquivo, db);
-    const saidas = [], meta = [{id:A}, {id:L,phoneNumber:B}, {id:C}];
+    const saidas = [], meta = [{id:A,lid:'200001@lid'}, {id:L,phoneNumber:B}, {id:C,lid:'200003@lid'}];
     let rede = 0;
     const fora = async () => { rede++; throw Error('Rede proibida na fixture'); };
     t.mock.method(require('axios'), 'get', fora);
@@ -112,4 +112,54 @@ test('rota antecipada aceita só revogação própria e preserva a retirada mesm
     assert.equal(await receberRevogacao(semDM,G,L,'.PERFIL   REVOGAR',arquivo),true);
     assert.deepEqual(destinos,[L]);
     assert.match((await rodar(A,G,[],[B])).text,/indisponível/);
+});
+
+test('admissão real: revogação atravessa a fila lotada e vence autorização/consulta anteriores à retirada', async t => {
+    const {criarFluxoMensagens,criarFilaMensagens}=require('../src/engine/mensagens');
+    const {entradaPrivacidade}=require('../src/engine/perfil-privado');
+    const {arquivo,rodar,sock,meta,saidas}=fixture(t);
+    const raw=(id,user,conversation)=>({key:{id,remoteJid:G,participant:user},message:{conversation},messageTimestamp:100});
+    let liberar,iniciou;const iniciouMeta=new Promise(r=>{iniciou=r;});
+    const fila=criarFluxoMensagens({fila:criarFilaMensagens(2),agora:()=>100000,
+      antesDaFila:m=>entradaPrivacidade(sock,m,m.key.participant,arquivo),
+      processar:m=>comandosGerais(sock,G,m,lerJogadores(arquivo),m.key.participant,'perfil',m.message.conversation.split(' ').slice(1),null,arquivo)});
+    await rodar(B,G,['compartilhar']);saidas.length=0;
+    sock.groupMetadata=async id=>{iniciou();await new Promise(r=>{liberar=r;});return {id,participants:meta};};
+    fila.abriu();
+    const trabalho=fila.receber({type:'notify',messages:[raw('1',A,'.perfil Bela'),raw('2',B,'.perfil compartilhar')]});
+    await iniciouMeta;
+    await fila.receber({type:'notify',messages:[raw('3',L,'.perfil revogar')]});
+    assert.equal(lerJogadores(arquivo)._VARS_?.perfisCompartilhados?.[G],undefined);
+    sock.groupMetadata=async id=>({id,participants:meta}); liberar();await trabalho;
+    assert.equal(lerJogadores(arquivo)._VARS_?.perfisCompartilhados?.[G],undefined);
+    assert.doesNotMatch(JSON.stringify(saidas),/Personagem: Bela/);
+    await fila.receber({type:'notify',messages:[raw('4',B,'.perfil compartilhar')]});
+    assert.ok(lerJogadores(arquivo)._VARS_.perfisCompartilhados[G][B]);
+});
+test('aliases conflitantes em metadados não autorizam a ficha de outro membro',async t=>{
+    const {rodar,meta}=fixture(t);
+    await rodar(B,G,['compartilhar']);meta.push({id:'3333@lid',phoneNumber:B});
+    assert.match((await rodar(A,G,[],[L])).text,/indisponível/);
+});
+
+test('não cria nem aceita consentimento incompleto sem um par de aliases verificável',async t=>{
+    const {arquivo,rodar,meta}=fixture(t);meta[1]={id:B};
+    assert.match((await rodar(B,G,['compartilhar'])).text,/continua privado/);
+    const db=lerJogadores(arquivo);db._VARS_={perfisCompartilhados:{[G]:{[B]:[B]}}};salvarJogadores(arquivo,db);
+    meta[1]={id:L,phoneNumber:B};
+    assert.match((await rodar(A,G,[],[B])).text,/indisponível/);
+});
+
+test('imagem de batalha: servidor recebe apenas enums fixos e duas fichas produzem HUDs locais diferentes',async t=>{
+    const axios=require('axios'),sharp=require('sharp');
+    const {renderizarBatalha,renderizarDungeon}=require('../src/engine/sistemas');
+    const recebidos=[], png=await sharp({create:{width:600,height:400,channels:4,background:'#123456'}}).png().toBuffer();
+    t.mock.method(axios,'get',async(url,opts)=>{assert.equal(new URL(url).search,'');recebidos.push(opts.params);return {data:png};});
+    const p={nome:'<A & B>',classe:'mago',hp:88,mp:17,vit:2,int:2};
+    const a=await renderizarBatalha(p,'slime',7,12,'floresta','chuva');
+    const b=await renderizarBatalha({...p,nome:'Pessoa diferente',hp:48},'slime',7,12,'floresta','chuva');
+    const c=await renderizarDungeon({...p,classe:'Nome fora do catálogo'},'nome fora da lista',7);
+    assert.deepEqual(recebidos,[{arte:'1',classe:'mago',monstro:'slime',local:'floresta'},{arte:'1',classe:'mago',monstro:'slime',local:'floresta'},{arte:'1',classe:'campones',monstro:'goblin',local:'dungeon'}]);
+    for(const img of [a,b,c]) assert.equal((await sharp(img).metadata()).width,600);
+    assert.notDeepEqual(a,b);
 });

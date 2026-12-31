@@ -90,8 +90,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
             str: "99",
             vit: "99",
             dex: "99",
-            intel: "99",
-            pfp: "https://i.imgur.com/6t05F0x.jpeg" // Usa uma foto genérica pra teste
+            intel: "99" // A prévia é sintética e não solicita foto externa.
         });
 
         const urlPreview = `${CONFIG.API_BASE_URL}/api/teste?${params.toString()}`;

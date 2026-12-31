@@ -67,7 +67,7 @@ function mensagemComando(message) {
 const dedupPorFila = new WeakMap();
 
 function criarFluxoMensagens({ fila = criarFilaMensagens(), processar, aoErro = async () => {},
-    aoSobrecarga = async () => {}, agora = Date.now }) {
+    aoSobrecarga = async () => {}, antesDaFila = () => null, agora = Date.now }) {
     if (!dedupPorFila.has(fila)) dedupPorFila.set(fila, { iniciadas: new Set(), reservas: new Map() });
     const { iniciadas, reservas } = dedupPorFila.get(fila);
     let sessao = null;
@@ -93,6 +93,17 @@ function criarFluxoMensagens({ fila = criarFilaMensagens(), processar, aoErro = 
                 const id = typeof msg.key.id === 'string' && msg.key.id
                     ? JSON.stringify([...remetente, msg.key.id]) : null;
                 if (id && (iniciadas.has(id) || reservas.has(id))) continue;
+                // A única ação fora da fila na aplicação é retirar o consentimento do
+                // próprio autor. O normalizador e a deduplicação ainda valem.
+                const imediato = antesDaFila(msg);
+                if (imediato) {
+                    if (id) {
+                        iniciadas.add(id);
+                        if (iniciadas.size > 2048) iniciadas.delete(iniciadas.values().next().value);
+                    }
+                    trabalhos.push(Promise.resolve(imediato).catch(erro => aoErro(msg, erro)).catch(() => {}));
+                    continue;
+                }
                 const trabalho = fila(async () => {
                     if (sessao !== atual) return;
                     if (id) {

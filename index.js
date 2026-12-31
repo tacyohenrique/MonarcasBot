@@ -7,7 +7,7 @@
 const GLOBAL_CONFIG = require('./src/config');
 const { version: BOT_VERSION } = require('./package.json');
 const { idsDono, identificarRemetente } = require('./src/engine/dono');
-const { receberRevogacao } = require('./src/engine/perfil-privado');
+const { entradaPrivacidade } = require('./src/engine/perfil-privado');
 
 // 2. TRATAMENTO DE ERROS GLOBAIS (Pra não cair à toa)
 process.on('uncaughtException', e => {
@@ -138,6 +138,7 @@ async function start() {
         const fluxo = criarFluxoMensagens({
             fila: filaMensagens,
             processar: processarMensagem,
+            antesDaFila: msg => entradaPrivacidade(sock, msg, identificarRemetente(sock, msg, GLOBAL_CONFIG).id, GLOBAL_CONFIG.PLAYERS_DB_PATH),
             aoErro: (mensagem, erro) => responderErro(sock, mensagem?.key?.remoteJid, erro)
                 .catch(falha => logger.error(falha.message)),
             aoSobrecarga: (mensagem, quantidade) => {
@@ -262,7 +263,6 @@ async function start() {
                 // Identifica apenas o remetente completo ou a sessão autenticada.
                 const { id: user, dono: isDonoReal } = identificarRemetente(sock, msg, GLOBAL_CONFIG);
                 if (!user) return;
-                if (await receberRevogacao(sock, from, user, body, GLOBAL_CONFIG.PLAYERS_DB_PATH)) return;
 
                 // ======================================================
                 // 🛑 SISTEMA DE PERMISSÕES E BLACKLIST

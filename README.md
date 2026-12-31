@@ -41,8 +41,8 @@ Mantenha apenas uma instância ativa por sessão. Se a sessão for substituída 
 - [src/engine/](src/engine/): regras do RPG, cálculo de atributos e combates, persistência e respostas.
 - [src/dados/](src/dados/): constantes do jogo, banco SQLite local e configurações de permissões.
 - **Mídia:** Sharp e FFmpeg processam imagens, vídeos e áudios comuns. O bot ignora mensagens de visualização única e referências a elas.
-- **Privacidade do perfil:** `.perfil` entrega a ficha completa somente no privado do próprio jogador. O cartão usa um emblema fictício renderizado no bot: nenhuma foto pessoal, nome ou atributo da ficha vai para a API. Para compartilhar somente apelido, classe e nível com participantes atuais de um grupo, use `.perfil compartilhar` nesse grupo. `.perfil revogar` no grupo revoga só ali; no privado, revoga em todos. Dados já recebidos não podem ser recolhidos.
-- **Renderização externa de combate:** batalhas e dungeons ainda enviam o apelido e atributos do personagem a `GET /api/batalha` na [Monarcas API](https://github.com/tacyohenrique/monarcas-api); use apelidos fictícios. Isso não se aplica ao perfil.
+- **Privacidade do perfil:** `.perfil` entrega a ficha completa somente no privado do próprio jogador. O cartão usa um emblema fictício renderizado no bot: nenhuma foto pessoal, nome ou atributo da ficha vai para a API. Para compartilhar somente apelido, classe e nível com participantes atuais de um grupo, use `.perfil compartilhar` nesse grupo. `.perfil revogar` no grupo revoga só ali; no privado, revoga em todos. Se o WhatsApp não confirmar o vínculo dos dois identificadores do jogador, a ficha continua privada. Dados já recebidos não podem ser recolhidos.
+- **Imagens de combate:** batalhas, masmorras e torre solicitam cenas genéricas à [Monarcas API](https://github.com/tacyohenrique/monarcas-api) por classe, monstro e cenário de catálogo. O bot desenha localmente nomes e barras de HP/MP sobre a cena; esses dados nunca entram na URL da imagem. Com a API ausente ou incompatível, continuam os retornos em texto.
 
 ### Dados locais
 

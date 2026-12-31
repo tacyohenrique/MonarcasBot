@@ -6,12 +6,16 @@ const NEGADO = 'Perfil indisponível para esta consulta.';
 const inteiroVisual = valor => Number.isFinite(valor) ? Math.max(0, Math.trunc(valor)) : 0;
 const texto = valor => nomeVisual(valor).replace(/[*~`]/g, '').slice(0, 80);
 const nomeBusca = valor => String(valor || '').normalize('NFC').trim().toLocaleLowerCase('pt-BR');
+const parVerificado = ids => Array.isArray(ids) && ids.length === 2 && ids.some(id => id.endsWith('@lid')) && ids.some(id => id.endsWith('@s.whatsapp.net'));
 const pertence = (ids, jid) => Array.isArray(ids) && ids.includes(jid);
 const enviarTexto = (sock, jid, valor) => sock.sendMessage(jid, { text: valor });
 
 function membros(meta, grupo) {
     if (meta?.id !== grupo || !Array.isArray(meta.participants)) return [];
-    return meta.participants.map(p => [p.id, p.lid, p.phoneNumber].map(normalizarJid).filter(Boolean));
+    const linhas = meta.participants.map(p => [...new Set([p.id, p.lid, p.phoneNumber].map(normalizarJid).filter(Boolean))]);
+    // Nunca atribua um alias que o transporte associa simultaneamente a duas pessoas.
+    const todos = linhas.flat();
+    return new Set(todos).size === todos.length ? linhas : [];
 }
 
 // A lista de aliases só vem dos metadados do próprio grupo, nunca de menção, nome ou sufixo.
@@ -34,6 +38,24 @@ function revogar(db, user, grupo) {
     return alterado;
 }
 
+// Registro curto para cancelar consultas/autorizações em voo. Se o anel girar
+// inteiro, uma operação antiga falha fechada; uma nova autorização continua possível.
+const tickets = new WeakMap(), retiradas = [];
+let sequencia = 0;
+function anulada(ticket, ids, grupo) {
+    if (ticket < sequencia - retiradas.length) return true;
+    return retiradas.some(r => r.seq > ticket && (!r.grupo || r.grupo === grupo) && ids.includes(r.user));
+}
+
+function entradaPrivacidade(sock, msg, user, arquivo) {
+    const conteudo = msg.message;
+    const body = conteudo.conversation || conteudo.extendedTextMessage?.text || conteudo.imageMessage?.caption || conteudo.videoMessage?.caption;
+    if (typeof body !== 'string') return null;
+    if (/^\.perfil(?: |$)/i.test(body.trim())) tickets.set(msg, sequencia);
+    if (!/^\.perfil +revogar$/i.test(body.trim())) return null;
+    return receberRevogacao(sock, msg.key.remoteJid, user, body, arquivo);
+}
+
 // Exceção estrita antes dos filtros de grupo/manutenção e do limitador de frequência.
 // Não consulta outra ficha, não ativa o bot no grupo e só confirma no privado do autor.
 async function receberRevogacao(sock, from, user, body, arquivo) {
@@ -41,10 +63,12 @@ async function receberRevogacao(sock, from, user, body, arquivo) {
     const privado = normalizarJid(user);
     const grupo = from.endsWith('@g.us') ? from : null;
     if (!privado || (!grupo && normalizarJid(from) !== privado)) return true;
+    retiradas.push({ seq: ++sequencia, user: privado, grupo });
+    if (retiradas.length > 2048) retiradas.shift();
     const db = lerJogadores(arquivo);
     if (revogar(db, privado, grupo)) salvarJogadores(arquivo, db);
-    try { await enviarTexto(sock, privado, grupo ? 'Compartilhamento revogado neste grupo.' : 'Compartilhamento revogado em todos os grupos.'); }
-    catch { /* Não publique a confirmação no grupo se a entrega privada falhar. */ }
+    // O commit acima é síncrono. Uma DM pendurada não segura a fila nem a revogação.
+    void Promise.resolve().then(() => enviarTexto(sock, privado, grupo ? 'Compartilhamento revogado neste grupo.' : 'Compartilhamento revogado em todos os grupos.')).catch(() => {});
     return true;
 }
 
@@ -85,6 +109,7 @@ async function perfilPrivado(sock, from, msg, db, user, args, arquivo) {
     const info = msg.message?.extendedTextMessage?.contextInfo || msg.message?.imageMessage?.contextInfo || msg.message?.videoMessage?.contextInfo;
     const mencoes = info?.mentionedJid || [];
     const termo = nomeBusca(args.join(' '));
+    const ticket = tickets.get(msg) ?? sequencia;
     const responder = async valor => { await enviarTexto(sock, privado, valor); return true; };
     if (!mencoes.length && termo === 'revogar') {
         return receberRevogacao(sock, from, privado, '.perfil revogar', arquivo);
@@ -96,7 +121,8 @@ async function perfilPrivado(sock, from, msg, db, user, args, arquivo) {
         if (!grupo) return responder('Use .perfil compartilhar no grupo desejado. Apenas apelido, classe e nível serão compartilhados.');
         const membros = await membrosAtuais(sock, grupo);
         const ids = membros.find(lista => lista.includes(privado));
-        if (!ids) return responder(NEGADO);
+        if (!parVerificado(ids)) return responder('Não foi possível confirmar os dois identificadores da sua conta. O perfil continua privado.');
+        if (anulada(ticket, ids, grupo)) return responder(NEGADO);
         const atual = lerJogadores(arquivo);
         if (!atual[privado]?.classe || !atual[privado]?.nome) return responder(NEGADO);
         const grupos = (atual._VARS_ ??= {}).perfisCompartilhados ??= {};
@@ -119,7 +145,7 @@ async function perfilPrivado(sock, from, msg, db, user, args, arquivo) {
     // Releia após a operação assíncrona: uma revogação já gravada vence o snapshot antigo.
     const atual = lerJogadores(arquivo);
     const autorizados = Object.entries(atual._VARS_?.perfisCompartilhados?.[grupo] || {})
-        .filter(([id, ids]) => normalizarJid(id) === id && pertence(ids, id) && participantes.some(m => m.includes(id))
+        .filter(([id, ids]) => normalizarJid(id) === id && parVerificado(ids) && pertence(ids, id) && participantes.some(m => ids.every(v => m.includes(v)))
             && atual[id]?.classe && atual[id]?.nome);
     let encontrados;
     if (idMencao) {
@@ -129,9 +155,9 @@ async function perfilPrivado(sock, from, msg, db, user, args, arquivo) {
         const exatos = autorizados.filter(([id]) => nomeBusca(atual[id].nome) === termo);
         encontrados = exatos.length ? exatos : autorizados.filter(([id]) => nomeBusca(atual[id].nome).includes(termo));
     }
-    if (encontrados.length !== 1) return responder(NEGADO);
+    if (encontrados.length !== 1 || anulada(ticket, encontrados[0][1], grupo)) return responder(NEGADO);
     // Publicação de terceiros nunca contém saldo, atributos detalhados, XP nem foto.
     return responder(resumo(atual[encontrados[0][0]]));
 }
 
-module.exports = { perfilPrivado, receberRevogacao };
+module.exports = { perfilPrivado, receberRevogacao, entradaPrivacidade };
