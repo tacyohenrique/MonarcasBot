@@ -526,174 +526,62 @@ async function comandosMidia(sock, from, msg, db, user, command, args, msgType, 
     }
 
     // ==========================================
-    // 💬 QUOTE / FRASE (.quote / .frase)
-    // Foto grande P&B na esquerda, citação na direita
+    // 💬 QUOTE / FRASE: composição local, sem foto, telefone ou nome de terceiro.
     // ==========================================
     if (command === 'quote' || command === 'frase' || command === 'citacao') {
-        const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
-        if (!contextInfo || !contextInfo.quotedMessage) {
-            return sock.sendMessage(from, { text: "💬 *Responda uma mensagem de texto* com *.quote* pra gerar a citação!" });
+        const contexto = msg.message?.extendedTextMessage?.contextInfo;
+        const { desembrulharEfemera } = require('../engine/mensagens');
+        const { normalizarJid } = require('../engine/dono');
+        const autor = normalizarJid(user);
+        const citado = normalizarJid(contexto?.participant);
+        const qm = desembrulharEfemera(contexto?.quotedMessage);
+        const negar = () => sock.sendMessage(from, { text: '💬 Responda a uma mensagem normal de sua autoria, deste mesmo chat, com .quote. Citações de terceiros não são geradas sem autorização.' });
+        if (!desembrulharEfemera(msg.message) || !autor || !citado || !qm || typeof contexto.stanzaId !== 'string' || !contexto.stanzaId.trim() ||
+            msg.key?.remoteJid !== from || (contexto.remoteJid && contexto.remoteJid !== from)) return negar();
+
+        // JID e LID diferentes só são considerados da mesma pessoa se o
+        // próprio grupo confirma ambos no mesmo registro, sem ambiguidade.
+        if (from.endsWith('@g.us')) {
+            const { membrosPvP, linhaMembro } = require('../engine/membros-pvp');
+            const membros = await membrosPvP(sock, from);
+            const origem = linhaMembro(membros, autor);
+            if (!origem || origem !== linhaMembro(membros, citado)) return negar();
+        } else if (normalizarJid(from) !== autor || autor !== citado) return negar();
+
+        const fonte = qm.conversation || qm.extendedTextMessage?.text || qm.imageMessage?.caption || qm.videoMessage?.caption;
+        if (typeof fonte !== 'string' || !fonte.trim()) return negar();
+        // O texto é fornecido pelo solicitante, não um atestado de autoria:
+        // não usar aliases customizados nem atribuir a um terceiro.
+        const chars = [...fonte.replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').trim()];
+        const texto = chars.slice(0,200).join('') + (chars.length > 200 ? '…' : '');
+        const escapeXml = t => t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+        const linhas = [];
+        let linha = '';
+        for (const palavra of texto.split(/\s+/)) {
+            const partes = [...palavra];
+            while (partes.length) {
+                const pedaco = partes.splice(0,26).join('');
+                if ([...linha+' '+pedaco].length > 26) { if(linha) linhas.push(linha); linha=pedaco; }
+                else linha = linha ? linha+' '+pedaco : pedaco;
+            }
         }
-
-        // Extrai o texto
-        const qm = contextInfo.quotedMessage;
-        let quoteText = qm.conversation || qm.extendedTextMessage?.text || '';
-        if (!quoteText) quoteText = qm.imageMessage?.caption || qm.videoMessage?.caption || '';
-        if (!quoteText) return sock.sendMessage(from, { text: "❌ Não encontrei texto nessa mensagem." });
-        if (quoteText.length > 200) quoteText = quoteText.substring(0, 197) + '...';
-
-        // Pega quem enviou
-        const quotedSender = contextInfo.participant || msg.key.remoteJid;
-
-        // Nome: se o usuário passou texto após o comando, usa como nome.
-        // Se não, tenta nick do DB, depois o número.
-        let customName = args.join(' ').trim();
-        let senderName = quotedSender.split('@')[0];
-        
-        if (customName) {
-            senderName = customName;
-        } else if (db[quotedSender] && db[quotedSender].nome) {
-            senderName = db[quotedSender].nome;
-        }
-
-        // Pega foto de perfil
-        let pfpBuffer = null;
+        if(linha) linhas.push(linha);
+        if(linhas.length > 8) { linhas.length=8; linhas[7]=[...linhas[7]].slice(0,25).join('')+'…'; }
+        const tamanho = linhas.length > 6 ? 30 : 38;
+        const altura = tamanho + 12;
+        const y = 315 - (linhas.length - 1) * altura / 2;
+        const conteudo = linhas.map((l,n)=>`<text x="814" y="${y+n*altura}" font-family="sans-serif" font-size="${tamanho}" fill="#fff" text-anchor="middle">${escapeXml(l)}</text>`).join('');
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">' +
+            '<rect width="1200" height="630" fill="#151421"/><rect width="420" height="630" fill="#272338"/>' +
+            '<circle cx="210" cy="315" r="112" fill="#453953"/><text x="210" y="375" font-family="sans-serif" font-size="180" text-anchor="middle" fill="#d7b779">“</text>' +
+            conteudo + '<text x="815" y="580" fill="#b5aec9" font-family="sans-serif" font-size="20" text-anchor="middle">Citação fornecida • arte gerada</text></svg>';
         try {
-            const pfpUrl = await sock.profilePictureUrl(quotedSender, 'image');
-            const axios = require('axios');
-            const resp = await axios.get(pfpUrl, { responseType: 'arraybuffer' });
-            pfpBuffer = Buffer.from(resp.data);
-        } catch {
-            pfpBuffer = null;
-        }
-
-        // Data
-        const hoje = new Date();
-        const dataFormatada = `${hoje.getDate().toString().padStart(2, '0')}/${(hoje.getMonth() + 1).toString().padStart(2, '0')}/${hoje.getFullYear()}`;
-
-        try {
-            const W = 1200;
-            const H = 630;
-            const photoW = Math.round(W * 0.42); // 42% pra foto
-            const textAreaX = photoW;
-            const textAreaW = W - photoW;
-
-            function escapeXml(t) {
-                return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-            }
-
-            // Quebra texto em linhas
-            const maxChars = 22;
-            const words = quoteText.split(' ');
-            const lines = [];
-            let cur = '';
-            for (const w of words) {
-                if ((cur + ' ' + w).trim().length > maxChars) {
-                    if (cur) lines.push(cur.trim());
-                    cur = w;
-                } else {
-                    cur = (cur + ' ' + w).trim();
-                }
-            }
-            if (cur) lines.push(cur.trim());
-            if (lines.length > 7) {
-                lines.length = 7;
-                lines[6] = lines[6].substring(0, Math.max(0, lines[6].length - 3)) + '...';
-            }
-
-            // Calcula tamanho da fonte baseado no tamanho do texto
-            let fontSize = 36;
-            if (lines.length > 5) fontSize = 28;
-            if (lines.length > 6) fontSize = 24;
-            const lineH = Math.round(fontSize * 1.4);
-
-            // Posições no lado direito
-            const textCenterX = textAreaX + textAreaW / 2;
-            const totalTextH = lines.length * lineH;
-            const textStartY = (H / 2) - (totalTextH / 2) - 20;
-
-            // SVG do lado direito (texto + nome + data)
-            // Coloca aspas direto no texto da primeira e última linha
-            const displayLines = [...lines];
-            displayLines[0] = '\u201C' + displayLines[0]; // abre aspas curvas
-            displayLines[displayLines.length - 1] = displayLines[displayLines.length - 1] + '\u201D'; // fecha aspas curvas
-
-            const textSvgLines = displayLines.map((line, i) => {
-                return `<text x="${textCenterX}" y="${textStartY + (i * lineH)}" font-family="Georgia, 'Times New Roman', serif" font-size="${fontSize}" fill="white" text-anchor="middle" font-style="italic">${escapeXml(line)}</text>`;
-            }).join('\n');
-
-            const nameY = textStartY + totalTextH + 50;
-            const dateY = nameY + 28;
-
-            const svgOverlay = `
-                <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
-                    <!-- Texto -->
-                    ${textSvgLines}
-
-                    <!-- Nome -->
-                    <text x="${textCenterX}" y="${nameY}" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="rgba(255,255,255,0.85)" text-anchor="middle" font-weight="bold">${escapeXml(senderName)}</text>
-
-                    <!-- Data -->
-                    <text x="${textCenterX}" y="${dateY}" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="rgba(255,255,255,0.4)" text-anchor="middle">${dataFormatada}</text>
-                </svg>
-            `;
-
-            // Fundo preto puro
-            const background = await sharp({
-                create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 255 } }
-            }).png().toBuffer();
-
-            const composites = [];
-
-            // Foto grande em P&B no lado esquerdo
-            if (pfpBuffer) {
-                const photoProcessed = await sharp(pfpBuffer)
-                    .resize(photoW, H, { fit: 'cover', position: 'centre' })
-                    .grayscale()
-                    .png()
-                    .toBuffer();
-
-                composites.push({ input: photoProcessed, left: 0, top: 0 });
-
-                // Gradiente de transição foto → preto (fade da foto pro fundo)
-                const gradientSvg = Buffer.from(`
-                    <svg width="${photoW}" height="${H}" xmlns="http://www.w3.org/2000/svg">
-                        <defs>
-                            <linearGradient id="fade" x1="0.6" y1="0" x2="1" y2="0">
-                                <stop offset="0%" stop-color="black" stop-opacity="0"/>
-                                <stop offset="100%" stop-color="black" stop-opacity="1"/>
-                            </linearGradient>
-                        </defs>
-                        <rect width="${photoW}" height="${H}" fill="url(#fade)"/>
-                    </svg>
-                `);
-                composites.push({ input: gradientSvg, left: 0, top: 0 });
-            } else {
-                // Sem foto: bloco cinza escuro com inicial
-                const initial = senderName.charAt(0).toUpperCase();
-                const placeholderSvg = Buffer.from(`
-                    <svg width="${photoW}" height="${H}" xmlns="http://www.w3.org/2000/svg">
-                        <rect width="${photoW}" height="${H}" fill="#1a1a1a"/>
-                        <text x="${photoW / 2}" y="${H / 2 + 60}" font-family="Arial" font-size="180" fill="rgba(255,255,255,0.08)" text-anchor="middle" font-weight="bold">${escapeXml(initial)}</text>
-                    </svg>
-                `);
-                composites.push({ input: placeholderSvg, left: 0, top: 0 });
-            }
-
-            // SVG overlay com texto
-            composites.push({ input: Buffer.from(svgOverlay), left: 0, top: 0 });
-
-            const result = await sharp(background)
-                .composite(composites)
-                .png()
-                .toBuffer();
-
-            await sock.sendMessage(from, { image: result });
+            const imagem = await sharp(Buffer.from(svg)).png().toBuffer();
+            await sock.sendMessage(from,{image:imagem});
             return true;
-
-        } catch (e) {
-            console.error('Erro ao gerar quote:', e);
-            return sock.sendMessage(from, { text: "❌ Erro ao gerar a citação. Tente novamente." });
+        } catch {
+            console.error('Falha local ao gerar citação.');
+            return sock.sendMessage(from,{text:'❌ Erro ao gerar a citação. Tente novamente.'});
         }
     }
 
