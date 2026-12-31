@@ -76,6 +76,15 @@ function calcularStatus(p, climaAtual) {
     return { maxHp, maxMp, atkTotal, defTotal, atributoPrincipal, crit: p.bonusCritico, dex: p.dex };
 }
 
+// Timeout e validação compartilhados: uma página HTML 200 não é uma imagem de batalha.
+const ASSINATURA_PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+async function baixarImagemBatalha(url, params) {
+    const resposta = await axios.get(url, { params, responseType: 'arraybuffer', timeout: 15000, maxContentLength: 10 * 1024 * 1024 });
+    const imagem = Buffer.from(resposta.data);
+    if (imagem.length <= ASSINATURA_PNG.length || !imagem.subarray(0, ASSINATURA_PNG.length).equals(ASSINATURA_PNG)) throw Error('Resposta da API não é PNG');
+    return imagem;
+}
+
 // 🎨 FUNÇÃO 2: RENDERIZAR BATALHA (VISUAL NOVO VIA API) 🖼️✨
 async function renderizarBatalha(player, mobName, mobHpAtual, mobHpMax, local, climaAtual) {
     try {
@@ -94,13 +103,7 @@ async function renderizarBatalha(player, mobName, mobHpAtual, mobHpMax, local, c
             local: local || "floresta"
         };
 
-        const response = await axios.get(apiUrl, {
-            params: params,
-            responseType: "arraybuffer",
-            timeout: 15000 // 15s timeout
-        });
-
-        return Buffer.from(response.data, "binary");
+        return await baixarImagemBatalha(apiUrl, params);
 
     } catch (e) {
         console.error("❌ Erro API Batalha:", e.message);
@@ -127,12 +130,7 @@ async function renderizarDungeon(player, tipoEvento, salaNum) {
             local: "dungeon"    // Define o background de dungeon
         };
 
-        const response = await axios.get(apiUrl, {
-            params: params,
-            responseType: "arraybuffer"
-        });
-
-        return Buffer.from(response.data, "binary");
+        return await baixarImagemBatalha(apiUrl, params);
     } catch (e) {
         console.error("❌ Erro API Dungeon:", e.message);
         return null;

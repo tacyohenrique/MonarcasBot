@@ -12,6 +12,19 @@ const DUNGEON_MOBS = {
     'impossivel':['rei_lich', 'deus_caido']
 };
 
+// O id da masmorra é a dificuldade da entrada. Restaura saves anteriores ao campo
+// dificuldade sem inventar uma nova dificuldade a partir do monstro.
+function normalizarDificuldadeDungeon(estado) {
+    if (!estado) return null;
+    const id = Object.hasOwn(DUNGEON_DATA, estado.id) ? estado.id
+        : Object.hasOwn(DUNGEON_DATA, estado.dificuldade) ? estado.dificuldade : null;
+    if (id) {
+        estado.id = id;
+        estado.dificuldade = id;
+    }
+    return id;
+}
+
 // Inicia o combate para a sala atual
 async function iniciarSala(sock, from, p, db, playersPath, entrada) {
     const estado = p.dungeon_estado;
@@ -141,8 +154,12 @@ async function dungeon(sock, from, message, db, user, args, playersPath) {
     // ─── JÁ DENTRO DE UMA DUNGEON: avança sala ───
     if (p.dungeon_estado) {
         const estado = p.dungeon_estado;
-        if (estado.salaConcluida) estado.sala++;
-        estado.dificuldade ??= estado.id;
+        normalizarDificuldadeDungeon(estado);
+        if (estado.salaConcluida === true) {
+            estado.sala++;
+            estado.salaConcluida = false;
+            delete estado.inimigoPendente;
+        }
 
         if (estado.sala > estado.maxSalas) {
             delete p.dungeon_estado;
@@ -208,4 +225,4 @@ async function dungeon(sock, from, message, db, user, args, playersPath) {
 
 }
 
-module.exports = { dungeon };
+module.exports = { dungeon, normalizarDificuldadeDungeon };

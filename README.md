@@ -89,6 +89,8 @@ Os testes Node.js usam socket simulado e dados fictícios em arquivos temporári
 
 O [workflow de CI](.github/workflows/ci.yml) usa Node.js 22 para conferir a sintaxe de `index.js` e dos módulos em `src/`, instalar dependências pelo arquivo de lock e rodar `npm test` em pushes e PRs para `main`. A auditoria de dependências pode ser executada separadamente com `npm run audit`.
 
+A fila aceita mensagens novas e temporárias com prefixo de comando, ignora histórico e mídia de visualização única, mantém a ordem e deduplica IDs recentes entre reconexões no mesmo processo. Sobrecarga recebe aviso de nova tentativa. O RPG usa gravação atômica dos jogadores, limites de raid/PvP, progresso de masmorra preservado e respostas textuais quando a API de imagens falha.
+
 A suíte com socket simulado não homologa o pareamento, a entrega de mensagens, as permissões, a reconexão nem o processamento de mídia em conversas reais do WhatsApp. Valide integrações reais somente em uma conta e um grupo de teste autorizados.
 
 [Trello público](https://trello.com/b/vBWJFeCv)

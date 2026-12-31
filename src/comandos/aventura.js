@@ -2,6 +2,20 @@
 const { salvarJogadores } = require('../engine/jogadores');
 const { MOBS, ITENS, POCOES, SKILLS, LOCAIS, CLASSES, CLASS_SKILLS, SKILL_TREE } = require('../dados/constantes');
 const { calcularStatus, renderizarBatalha, renderizarDungeon } = require('../engine/sistemas');
+const { normalizarDificuldadeDungeon } = require('./mundo_subcomandos/dungeon');
+
+function fugirDoCombate(p) {
+    const c = p.combate;
+    const estado = p.dungeon_estado;
+    if (c.isDungeonMob && estado) {
+        // Tanto a fuga normal quanto o óleo mantêm a mesma sala e o mesmo inimigo,
+        // inclusive quando um save antigo não tem inimigoPendente.
+        estado.salaConcluida = false;
+        estado.inimigoPendente = c.inimigo;
+        normalizarDificuldadeDungeon(estado);
+    }
+    delete p.combate;
+}
 
 async function comandosAventura(sock, from, message, db, user, command, args, climaGlobal, playersPath) {
     let p = db[user];
@@ -31,7 +45,8 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 });
             } catch (e) {
                 const c = p.combate;
-                return sock.sendMessage(from, { text: `⚠️ Você já está em luta! ${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP. Sua vida: ${p.hp}. Use .atacar, .skill, .pocoes ou .fugir` });
+                const status = calcularStatus(p, climaGlobal);
+                return sock.sendMessage(from, { text: `⚠️ Você já está em luta! ${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP. Sua vida: ${p.hp}/${status.maxHp} HP | MP: ${p.mp}/${status.maxMp}. Use .atacar, .skill, .pocoes ou .fugir` });
             }
             return true;
         }
@@ -73,23 +88,13 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
         salvarJogadores(playersPath, db);
         await sock.sendMessage(from, { text: `🔍 Explorando *${area.nome}*...` });
 
+        const encontro = `⚔️ *UM INIMIGO APARECEU!* ⚔️\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp}/${baseMob.hp} | ⚔️ ATK: ${baseMob.atk}\nSua vida: ${p.hp}/${stats.maxHp} HP | MP: ${p.mp}/${stats.maxMp}\n\n👇 *AÇÕES:*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`;
         try {
-            let buffer = await renderizarBatalha(p, mobName, baseMob.hp, baseMob.hp, p.local, climaGlobal);
-            
-            if (!buffer) {
-                // Se a API falhou/timeout, manda em texto direto pra não travar!
-                await sock.sendMessage(from, { 
-                    text: `⚔️ *UM INIMIGO APARECEU!* (Aviso: Imagem falhou)\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp}  |  ⚔️ ATK: ${baseMob.atk}\n\n👇 *AÇÕES:*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir` 
-                });
-            } else {
-                await sock.sendMessage(from, {
-                    image: buffer,
-                    caption: `⚔️ *UM INIMIGO APARECEU!* ⚔️\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp}  |  ⚔️ ATK: ${baseMob.atk}\n\n👇 *AÇÕES:*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`
-                });
-            }
-        } catch (err) {
-            console.log("Erro img explorar:", err);
-            await sock.sendMessage(from, { text: `⚔️ *${mobName.toUpperCase()}* apareceu! (Erro crítico ao processar imagem)` });
+            const buffer = await renderizarBatalha(p, mobName, baseMob.hp, baseMob.hp, p.local, climaGlobal);
+            if (!buffer) throw Error('Imagem indisponível');
+            await sock.sendMessage(from, { image: buffer, caption: encontro });
+        } catch {
+            await sock.sendMessage(from, { text: `${encontro}\n_(Imagem indisponível)_` });
         }
         return true;
     }
@@ -110,7 +115,6 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
 
         // 🔥 CENÁRIO B: COMBATE
         let c = p.combate;
-        let s = calcularStatus(p, climaGlobal);
         let log = "";
         let turnoPlayer = false;
 
@@ -125,7 +129,7 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
             if (c.inimigo === 'deus_caido') chanceFuga = 0.01;
 
             if (Math.random() < chanceFuga) {
-                delete p.combate;
+                fugirDoCombate(p);
                 salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "🏃💨 Você fugiu com sucesso!" });
             } else {
@@ -143,6 +147,8 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 turnoPlayer = true;
             }
         }
+
+        let s = calcularStatus(p, climaGlobal);
 
         // --- ATACAR ---
         if (command === 'atacar') {
@@ -307,8 +313,8 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 extraMsg += `\n\n🎉 *DUNGEON COMPLETADA!* 🎉\n📦 VOCÊ RECEBEU: *${caixaGanho.toUpperCase()}*!`;
                 
                 // Chance de dropar chaves
-                if (p.dungeon_estado && p.dungeon_estado.dificuldade) {
-                    let diffAtual = p.dungeon_estado.dificuldade;
+                const diffAtual = normalizarDificuldadeDungeon(p.dungeon_estado);
+                if (diffAtual) {
                     let mapChaves = {
                         'facil': { mesma: 'chave_facil', sup: 'chave_normal' },
                         'normal': { mesma: 'chave_normal', sup: 'chave_dificil' },
@@ -577,33 +583,43 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
     // ==========================================================
     if (command === 'usar') {
         if (!db[user]) return sock.sendMessage(from, { text: "❌ Crie sua conta com .classe primeiro." });
-        let item = args[0]?.toLowerCase();
+        const item = args[0]?.toLowerCase();
+        if (!item) return sock.sendMessage(from, { text: "👉 Exemplo: .usar pocao_vida [quantidade]" });
+        const dadosPot = Object.hasOwn(POCOES, item) ? POCOES[item] : null;
+        if (!dadosPot) return sock.sendMessage(from, { text: "❌ Este item não é usável." });
+
         let qtdToUse = args[1] === undefined ? 1 : Number(args[1]);
         if (!Number.isSafeInteger(qtdToUse) || qtdToUse < 1) return sock.sendMessage(from, { text: "❌ Informe uma quantidade inteira maior que zero." });
 
-        let p = db[user];
-        let s = calcularStatus(p, climaGlobal);
-
-        if (item === 'oleo_esquiva') qtdToUse = 1;
-        if (!item) return sock.sendMessage(from, { text: "👉 Exemplo: .usar pocao_vida [quantidade]" });
-        let dadosPot = POCOES[item];
-        if (!dadosPot) return sock.sendMessage(from, { text: "❌ Este item não é usável." });
+        const p = db[user];
+        if (dadosPot.efeito === 'fugir') {
+            if (!p.combate?.ativo) return sock.sendMessage(from, { text: "❌ Só use em batalha." });
+            if (p.combate.isDungeonBoss) return sock.sendMessage(from, { text: "🚫 Não funciona em Boss!" });
+            qtdToUse = 1;
+        }
+        if ((dadosPot.buff_atk || dadosPot.buff_def) && !p.combate?.ativo) {
+            return sock.sendMessage(from, { text: "Use esta poção durante uma batalha." });
+        }
 
         const permanente = ['atk_perm', 'def_perm'].includes(dadosPot.efeito);
         const atributo = dadosPot.efeito === 'atk_perm' ? 'atk' : 'def';
-        const atual = p.buffs?.[atributo] || 0;
+        const atual = p.buffs?.[atributo] ?? 0;
         if (permanente) {
+            if ((p.buffs != null && (typeof p.buffs !== 'object' || Array.isArray(p.buffs))) ||
+                !Number.isFinite(atual) || atual < 0) {
+                return sock.sendMessage(from, { text: "❌ Bônus permanente inválido. Peça revisão da sua ficha antes de usar o elixir." });
+            }
             const disponiveis = Math.max(0, Math.ceil((500 - atual) / dadosPot.valor));
             if (!disponiveis) return sock.sendMessage(from, { text: "Limite de 500 atingido. Você pode usar mais 0 elixires." });
             qtdToUse = Math.min(qtdToUse, disponiveis);
         }
-        if (!p.materiais || !p.materiais[item] || p.materiais[item] < qtdToUse) {
+        const estoque = p.materiais?.[item];
+        if (!Number.isSafeInteger(estoque) || estoque < qtdToUse) {
             return sock.sendMessage(from, { text: `❌ Você não possui ${qtdToUse}x desse item na mochila.` });
         }
-
-        if ((dadosPot.buff_atk || dadosPot.buff_def) && !p.combate?.ativo) {
-            return sock.sendMessage(from, { text: "Use esta poção durante uma batalha." });
-        }
+        // Calcular status só após validar o pedido: a função atualiza a ficha em memória.
+        const s = calcularStatus(p, climaGlobal);
+        let resposta;
         // EFEITOS
         let passivas = CLASSES[(p.classe || '').toLowerCase()]?.passiva_combate || {};
         if (dadosPot.cura_percent) {
@@ -611,23 +627,21 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
             if (passivas.cura_bonus) curaPorPocao = Math.floor(curaPorPocao * (1 + passivas.cura_bonus));
             let curaTotal = curaPorPocao * qtdToUse;
             p.hp = Math.min(s.maxHp, p.hp + curaTotal);
-            sock.sendMessage(from, { text: `❤️ Você usou ${qtdToUse}x ${dadosPot.nome} e recuperou ${curaTotal} HP!` });
+            resposta = `❤️ Você usou ${qtdToUse}x ${dadosPot.nome} e recuperou ${curaTotal} HP!`;
         }
         else if (dadosPot.cura_mp_percent) {
             let curaMpPorPocao = Math.floor(s.maxMp * dadosPot.cura_mp_percent);
             let curaTotal = curaMpPorPocao * qtdToUse;
             p.mp = Math.min(s.maxMp, p.mp + curaTotal);
-            sock.sendMessage(from, { text: `💧 Você usou ${qtdToUse}x ${dadosPot.nome} e recuperou ${curaTotal} MP!` });
+            resposta = `💧 Você usou ${qtdToUse}x ${dadosPot.nome} e recuperou ${curaTotal} MP!`;
         }
         else if (dadosPot.buff_atk) {
-            if (!p.combate || !p.combate.ativo) return sock.sendMessage(from, { text: "❌ Poções de buff só podem ser usadas em combate." });
             p.combate.buff_atk = (p.combate.buff_atk || 0) + (dadosPot.buff_atk * qtdToUse);
-            sock.sendMessage(from, { text: `💪 Você bebeu ${qtdToUse}x ${dadosPot.nome}! Seu ataque aumentou em ${(dadosPot.buff_atk * qtdToUse * 100).toFixed(0)}% nesta batalha!` });
+            resposta = `💪 Você bebeu ${qtdToUse}x ${dadosPot.nome}! Seu ataque aumentou em ${(dadosPot.buff_atk * qtdToUse * 100).toFixed(0)}% nesta batalha!`;
         }
         else if (dadosPot.buff_def) {
-            if (!p.combate || !p.combate.ativo) return sock.sendMessage(from, { text: "❌ Poções de buff só podem ser usadas em combate." });
             p.combate.buff_def = (p.combate.buff_def || 0) + (dadosPot.buff_def * qtdToUse);
-            sock.sendMessage(from, { text: `🛡️ Você bebeu ${qtdToUse}x ${dadosPot.nome}! Sua defesa aumentou em ${(dadosPot.buff_def * qtdToUse * 100).toFixed(0)}% nesta batalha!` });
+            resposta = `🛡️ Você bebeu ${qtdToUse}x ${dadosPot.nome}! Sua defesa aumentou em ${(dadosPot.buff_def * qtdToUse * 100).toFixed(0)}% nesta batalha!`;
         }
         else if (dadosPot.efeito === 'xp_boost') {
             let tempoAdicional = 5 * 60 * 1000 * qtdToUse;
@@ -636,13 +650,13 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
             if (p.buff_xp_ate && p.buff_xp_ate > Date.now() && p.buff_xp_valor === novoMultiplicador) {
                 p.buff_xp_ate += tempoAdicional;
                 let minRestantes = Math.ceil((p.buff_xp_ate - Date.now()) / 60000);
-                sock.sendMessage(from, { text: `✨ *Poção Estendida!* Você usou ${qtdToUse}x poções e prolongou seu efeito de ${novoMultiplicador}x XP.\n⏳ Tempo total restante: ${minRestantes} minuto(s).` });
+                resposta = `✨ *Poção Estendida!* Você usou ${qtdToUse}x poções e prolongou seu efeito de ${novoMultiplicador}x XP.\n⏳ Tempo total restante: ${minRestantes} minuto(s).`;
             } else {
                 p.buff_xp_ate = Date.now() + tempoAdicional;
                 p.buff_xp_valor = novoMultiplicador;
                 let multiStr = p.buff_xp_valor === 3 ? "o triplo" : "o dobro";
                 let minTotal = qtdToUse * 5;
-                sock.sendMessage(from, { text: `✨ *Poção de XP ativada!* Você usou ${qtdToUse}x poções e receberá ${multiStr} de XP por ${minTotal} minutos.` });
+                resposta = `✨ *Poção de XP ativada!* Você usou ${qtdToUse}x poções e receberá ${multiStr} de XP por ${minTotal} minutos.`;
             }
         }
         else if (dadosPot.efeito === 'sorte_boost') {
@@ -652,57 +666,56 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
             if (p.buff_sorte_ate && p.buff_sorte_ate > Date.now() && p.buff_sorte_valor === novoMultiplicador) {
                 p.buff_sorte_ate += tempoAdicional;
                 let minRestantes = Math.ceil((p.buff_sorte_ate - Date.now()) / 60000);
-                sock.sendMessage(from, { text: `🍀 *Poção Estendida!* Você usou ${qtdToUse}x poções e prolongou seu efeito de Sorte ${novoMultiplicador}x.\n⏳ Tempo total restante: ${minRestantes} minuto(s).` });
+                resposta = `🍀 *Poção Estendida!* Você usou ${qtdToUse}x poções e prolongou seu efeito de Sorte ${novoMultiplicador}x.\n⏳ Tempo total restante: ${minRestantes} minuto(s).`;
             } else {
                 p.buff_sorte_ate = Date.now() + tempoAdicional;
                 p.buff_sorte_valor = novoMultiplicador;
                 let minTotal = qtdToUse * 5;
-                sock.sendMessage(from, { text: `🍀 *Poção de Sorte ativada!* Você usou ${qtdToUse}x poções e receberá o DOBRO de chance de drops em batalhas por ${minTotal} minutos.` });
+                resposta = `🍀 *Poção de Sorte ativada!* Você usou ${qtdToUse}x poções e receberá o DOBRO de chance de drops em batalhas por ${minTotal} minutos.`;
             }
         }
         else if (dadosPot.efeito === 'hp') {
             let curaTotal = dadosPot.valor * qtdToUse;
             p.hp = Math.min(s.maxHp, p.hp + curaTotal);
-            sock.sendMessage(from, { text: `❤️ Recuperou ${curaTotal} HP usando ${qtdToUse}x ${dadosPot.nome}!` });
+            resposta = `❤️ Recuperou ${curaTotal} HP usando ${qtdToUse}x ${dadosPot.nome}!`;
         }
         else if (dadosPot.efeito === 'mp') {
             let curaTotal = dadosPot.valor * qtdToUse;
             p.mp = Math.min(s.maxMp, p.mp + curaTotal);
-            sock.sendMessage(from, { text: `💧 Recuperou ${curaTotal} MP usando ${qtdToUse}x ${dadosPot.nome}!` });
+            resposta = `💧 Recuperou ${curaTotal} MP usando ${qtdToUse}x ${dadosPot.nome}!`;
         }
         else if (dadosPot.efeito === 'fugir') {
-            qtdToUse = 1; // Óleo de esquiva não faz sentido usar mais de 1
-            if (p.combate && p.combate.ativo) {
-                if (p.combate.isDungeonBoss) {
-                     return sock.sendMessage(from, { text: "🚫 Não funciona em Boss!" });
-                }
-                delete p.combate;
-                sock.sendMessage(from, { text: "💨 *ESCAPOU!* Você usou o óleo e fugiu." });
-            } else {
-                return sock.sendMessage(from, { text: "❌ Só use em batalha." });
-            }
+            fugirDoCombate(p);
+            resposta = "💨 *ESCAPOU!* Você usou o óleo e fugiu.";
         }
         else if (permanente) {
             p.buffs ??= {};
             const ganho = Math.min(500 - atual, dadosPot.valor * qtdToUse);
             p.buffs[atributo] = atual + ganho;
             const restantes = Math.ceil((500 - p.buffs[atributo]) / dadosPot.valor);
-            sock.sendMessage(from, { text: `+${ganho} ${atributo.toUpperCase()} permanente. Usou ${qtdToUse}x ${dadosPot.nome}. Total: ${p.buffs[atributo]}/500. Ainda pode usar ${restantes}.` });
+            resposta = `+${ganho} ${atributo.toUpperCase()} permanente. Usou ${qtdToUse}x ${dadosPot.nome}. Total: ${p.buffs[atributo]}/500. Ainda pode usar ${restantes}.`;
         }
 
-        // Consome
+        if (!resposta) return sock.sendMessage(from, { text: "❌ Efeito de item desconhecido." });
+
+        // Consome e persiste antes de responder, inclusive se a entrega da mensagem falhar.
         p.materiais[item] -= qtdToUse;
         if (p.materiais[item] <= 0) delete p.materiais[item];
         salvarJogadores(playersPath, db);
+        await sock.sendMessage(from, { text: resposta });
 
         // Atualiza visual se estiver em combate
         if (p.combate && p.combate.ativo) {
+            const c = p.combate;
+            const resumo = `🧪 *ITEM USADO: ${dadosPot.nome}*\n${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP\nSua vida: ${p.hp}/${s.maxHp} HP | MP: ${p.mp}/${s.maxMp}\n.atacar | .skill | .pocoes | .fugir`;
             try {
-                let c = p.combate;
-                let localImg = c.isDungeonMob ? 'dungeon' : p.local;
-                let buffer = await renderizarBatalha(p, c.inimigo, c.hpInimigo, c.maxHpInimigo, localImg, climaGlobal);
-                await sock.sendMessage(from, { image: buffer, caption: `🧪 *ITEM USADO: ${dadosPot.nome}*` });
-            } catch (e) {}
+                const localImg = c.isDungeonMob ? 'dungeon' : p.local;
+                const buffer = await renderizarBatalha(p, c.inimigo, c.hpInimigo, c.maxHpInimigo, localImg, climaGlobal);
+                if (!buffer) throw Error('Imagem indisponível');
+                await sock.sendMessage(from, { image: buffer, caption: resumo });
+            } catch {
+                await sock.sendMessage(from, { text: `${resumo}\n_(Imagem indisponível)_` });
+            }
         }
         return true;
     }

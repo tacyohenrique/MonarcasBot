@@ -279,10 +279,14 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
 
         const urlPreview = `https://monarcas-api-x9yn.vercel.app/api/teste?${params.toString()}`;
 
-        await sock.sendMessage(from, {
-            image: { url: urlPreview },
-            caption: `🎨 *PREVIEW DA CLASSE: ${classeTeste.toUpperCase()}*\n\nDados fictícios. Confira se a imagem mostra a classe escolhida: a API pode usar um sprite padrão.`
-        });
+        try {
+            await sock.sendMessage(from, {
+                image: { url: urlPreview },
+                caption: `🎨 *PREVIEW DA CLASSE: ${classeTeste.toUpperCase()}*\n\nDados fictícios. Confira se a imagem mostra a classe escolhida: a API pode usar um sprite padrão.`
+            });
+        } catch {
+            await sock.sendMessage(from, { text: `🎨 Prévia de ${classeTeste.toUpperCase()}: imagem indisponível. Dados fictícios: nível 99 | HP 1000/1000 | XP 500/1000.` });
+        }
         return true;
     }
 
@@ -302,10 +306,11 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
 
         const urlBatalha = `https://monarcas-api-x9yn.vercel.app/api/batalha?${params.toString()}`;
 
-        await sock.sendMessage(from, {
-            image: { url: urlBatalha },
-            caption: `⚔️ *COMBATE INICIADO!*`
-        });
+        try {
+            await sock.sendMessage(from, { image: { url: urlBatalha }, caption: `⚔️ *COMBATE INICIADO!*` });
+        } catch {
+            await sock.sendMessage(from, { text: '⚔️ Batalha de teste: NECROMANTE — HP 240/240 × SLIME — HP 50/50. Imagem indisponível; dados fictícios.' });
+        }
         return true;
     }
 

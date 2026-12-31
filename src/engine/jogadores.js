@@ -13,8 +13,12 @@ function salvarJogadores(arquivo, jogadores) {
     }
 }
 
+function lerJogadores(arquivo) {
+    return JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+}
+
 function diaAtual() {
     return new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Recife' }).format(new Date());
 }
 
-module.exports = { salvarJogadores, diaAtual };
+module.exports = { lerJogadores, salvarJogadores, diaAtual };

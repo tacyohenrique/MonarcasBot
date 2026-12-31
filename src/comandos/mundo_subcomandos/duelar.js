@@ -1,6 +1,6 @@
 // 📂 src/comandos/mundo_subcomandos/duelar.js
-const fs = require("fs-extra");
-const { calcularStatus, engineBatalha } = require("../../engine/sistemas");
+const { salvarJogadores } = require('../../engine/jogadores');
+const { engineBatalha } = require("../../engine/sistemas");
 
 async function duelo(sock, from, message, db, user, args, climaGlobal, playersPath) {
     let p = db[user];
@@ -20,10 +20,9 @@ async function duelo(sock, from, message, db, user, args, climaGlobal, playersPa
 
     // Lógica de batalha
     let res = engineBatalha(p1, p2, p1.nome, p2.nome, climaGlobal);
-    await sock.sendMessage(from, { text: res.log + `\n🏆 VENCEDOR: ${res.vencedor === 'A' ? p1.nome : p2.nome}` });
-    
-    // Salvar o estado do DB após a batalha (se engineBatalha não fizer isso)
-    fs.writeJsonSync(playersPath, db);
+    // A engine já modificou as fichas; persiste antes de qualquer espera de rede.
+    salvarJogadores(playersPath, db);
+    await sock.sendMessage(from, { text: res.log + `\n🏆 VENCEDOR: ${res.vencedor === 'A' ? p1.nome : res.vencedor === 'B' ? p2.nome : 'Empate'}` });
 
     return true;
 }

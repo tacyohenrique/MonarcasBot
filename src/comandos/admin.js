@@ -1,5 +1,6 @@
 // 📂 src/comandos/admin.js
 const fs = require("fs-extra");
+const { salvarJogadores } = require('../engine/jogadores');
 const { DUNGEON_DATA } = require("../dados/constantes");
 
 // Carrega as configurações do arquivo de config
@@ -25,7 +26,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
                 count++;
             }
         }
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `🌍 *TERREMOTO GLOBAL!* 🌍\n\nA terra tremeu e *${count} jogadores* quase morreram!\nTodos estão com 1 de HP e 1 de MP agora.` });
     }
 
@@ -56,7 +57,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
         }
 
         db[alvoId].hp = 0;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         let nomeAlvo = db[alvoId].nome || 'O jogador';
         return sock.sendMessage(from, { text: `🥀 *ASSASSINATO DIVINO!* 🥀\n\n${nomeAlvo} sofreu a ira dos deuses e morreu instantaneamente!` });
     }
@@ -88,7 +89,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
         }
 
         db[alvoId].hp = db[alvoId].maxHp || 100;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         let nomeAlvo = db[alvoId].nome || 'O jogador';
         return sock.sendMessage(from, { text: `✨ *MILAGRE!* ✨\n\nAi meu deus, me desculpa ${nomeAlvo}!! 😭 Foi sem querer, foi um acidente eu juro!!!\nVocê foi revivido(a) e curado(a) com sucesso!` });
     }
@@ -121,7 +122,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
                 alvoDados.hp = 10000; alvoDados.maxHp = 10000;
                 alvoDados.mp = 10000;
                 alvoDados.moedas = 1000000;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
 
                 let nomeAlvo = alvoDados.nome || alvo.split("@")[0];
                 let msg = alvo === user
@@ -137,7 +138,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
                 p.hp = 150; p.maxHp = 150;
                 p.mp = 50;
                 p.moedas = CONFIG.INITIAL_PLAYER_GOLD;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "👶 *MODO NOVATO:* Seus status foram resetados para o Nível 1." });
             case "chaves":
                 if (!p.materiais) p.materiais = {};
@@ -152,18 +153,18 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
                     p.materiais["chave_esqueleto"] = 10;
                     log += "+10 chave_esqueleto (Fallback)";
                 }
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: log });
             case "boss":
                 if (!p.dungeon_estado) return sock.sendMessage(from, { text: "❌ Entre numa dungeon primeiro." });
                 p.dungeon_estado.sala = p.dungeon_estado.maxSalas;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "⏩ *WARP:* Teleportado para a Sala do Chefe!" });
             case "reset":
                 delete p.combate;
                 delete p.dungeon_estado;
                 p.hp = p.maxHp;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "🔄 Estado resetado (Saiu de combate/dungeon)." });
             default:
                 let menu = `🛠️ *DEV TOOLS*\n.gm god | .gm novato\n.gm chaves | .gm boss | .gm reset`;
@@ -201,7 +202,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
         
         if (!db[mencao].materiais) db[mencao].materiais = {};
         db[mencao].materiais[item] = (db[mencao].materiais[item] || 0) + qtd;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `👑 Enviado ${qtd}x *${item}* para ${db[mencao].nome || mencao.split("@")[0]}.` });
     }
 
@@ -213,7 +214,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
         if (!Number.isSafeInteger(valor)) return sock.sendMessage(from, { text: "❌ Informe um valor inteiro." });
 
         db[mencao].moedas = (db[mencao].moedas || 0) + valor;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `👑 ${valor > 0 ? 
 `+${valor}` : valor}g para ${db[mencao].nome || mencao.split("@")[0]}.` });
     }
@@ -226,7 +227,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
         if (!Number.isSafeInteger(valor) || valor <= 0) return sock.sendMessage(from, { text: "❌ Informe um valor de XP inteiro e positivo." });
 
         db[mencao].xp = (db[mencao].xp || 0) + valor;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `👑 +${valor} XP para ${db[mencao].nome || mencao.split("@")[0]}.` });
     }
 

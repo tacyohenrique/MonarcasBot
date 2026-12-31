@@ -1,5 +1,5 @@
 // 📂 src/comandos/mundo_subcomandos/quests.js
-const fs = require("fs-extra");
+const { salvarJogadores } = require('../../engine/jogadores');
 const { QUESTS_DATA } = require("../../dados/constantes");
 
 async function quests(sock, from, message, db, user, args, playersPath) {
@@ -46,7 +46,7 @@ async function quests(sock, from, message, db, user, args, playersPath) {
             isGuilda: false
         };
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `📜 *MISSÃO ACEITA!*\n\n🎯 *${quest.nome}*\n📝 ${quest.desc}\n💰 Prêmio: ${quest.premio}g | ✨ ${quest.xp} XP\n\n_Boa sorte, aventureiro!_` });
     }
 
@@ -56,7 +56,7 @@ async function quests(sock, from, message, db, user, args, playersPath) {
 
         let nomeMissao = p.missao.nome || p.missao.alvo;
         p.missao = null;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `🗑️ Missão *${nomeMissao}* abandonada.` });
     }
 

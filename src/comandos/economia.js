@@ -1,6 +1,5 @@
 // 📂 src/comandos/economia.js
-const fs = require('fs-extra');
-const { salvarJogadores } = require('../engine/jogadores');
+const { lerJogadores, salvarJogadores } = require('../engine/jogadores');
 const { ITENS, POCOES, PETS_DATA, PRECOS } = require('../dados/constantes'); 
 
 async function comandosEconomia(sock, from, message, db, user, command, args, playersPath) {
@@ -196,14 +195,16 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             // 1. ROLA O PRIMEIRO DADO
             let d1 = Math.floor(Math.random() * 6) + 1;
 
-            // Manda a tensão...
-            await sock.sendMessage(from, { text: `🎲 *A SORTE FOI LANÇADA...*\n\n1º Dado: 🟥 *[ ${d1} ]*\n\n_O segundo dado está girando no tabuleiro..._ 😰` });
+            // Uma falha de entrega da animação não pode cobrar a aposta sem liquidá-la.
+            try {
+                await sock.sendMessage(from, { text: `🎲 *A SORTE FOI LANÇADA...*\n\n1º Dado: 🟥 *[ ${d1} ]*\n\n_O segundo dado está girando no tabuleiro..._ 😰` });
+                await new Promise(r => setTimeout(r, 2500));
+            } catch {
+                // Se o primeiro aviso não foi entregue, conclui imediatamente e tenta o resultado final.
+            }
 
-            // 2. PAUSA DRAMÁTICA DE 2 SEGUNDOS
-            await new Promise(r => setTimeout(r, 2500));
-
-            // O suspense permite que outros comandos alterem o saldo e o inventário.
-            const atual = fs.readJsonSync(playersPath);
+            // Uma aposta pendente só altera seu próprio saldo, usando a versão mais recente do banco.
+            const atual = lerJogadores(playersPath);
             if (!atual[user]) return sock.sendMessage(from, { text: "Conta indisponível para concluir a aposta." });
 
             // 3. ROLA O SEGUNDO DADO E CALCULA
@@ -231,8 +232,8 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
                 msg += `❌ Deu ${resultado.toUpperCase()}. Você perdeu tudo.`;
             }
             
-            // Salva o resultado final (ganho ou perda já computado)
-            salvarJogadores(playersPath, atual);
+            // A perda já foi debitada. Na vitória, persiste o crédito sobre o estado recém-lido.
+            if (escolha === resultado) salvarJogadores(playersPath, atual);
             return sock.sendMessage(from, { text: msg });
         }
 
