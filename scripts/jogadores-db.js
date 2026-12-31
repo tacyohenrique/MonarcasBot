@@ -13,8 +13,9 @@ try {
         default: throw Error('Operação desconhecida.');
     }
     console.log(JSON.stringify({ ok: true, ...resultado }));
-} catch (erro) {
-    console.error('Operação não concluída:', erro.message);
+} catch {
+    // Diagnósticos do parser, filesystem e SQLite podem incluir trechos de fichas ou caminhos.
+    console.error('Operação não concluída. Confira a origem, o destino e o formato dos dados.');
     console.error('Uso: npm run db:migrate -- origem.json destino.sqlite | db:backup -- origem.sqlite pasta | db:verify -- arquivo.sqlite | db:restore -- backup.sqlite novo.sqlite');
     process.exitCode = 1;
 }

@@ -34,9 +34,10 @@ function ambiente(t) {
     };
     // Exercícios inteiramente sintéticos: a imagem remota é sempre indisponível.
     t.mock.method(require('axios'), 'get', async () => { throw new Error('Offline de teste'); });
+    let seq = 0;
     const rodar = (modulo, comando, args=[], user='a', from='grupo-a') => {
         const db = lerJogadores(arquivo);
-        const params = [sock, from, { message: {} }, db, user, comando, args];
+        const params = [sock, from, { key: { id: String(++seq) }, messageTimestamp: 1, message: {} }, db, user, comando, args];
         if (modulo !== comandosEconomia) params.push('ensolarado');
         return modulo(...params, arquivo);
     };
@@ -48,8 +49,9 @@ test('MB-028: duas apostas simultâneas, depósito e troca de nome persistem sem
     t.mock.method(Math, 'random', () => 0.9); // dois seis em cada aposta
     const a = rodar(comandosEconomia, 'apostar', ['dados','100','alto'], 'a');
     const b = rodar(comandosEconomia, 'apostar', ['dados','200','alto'], 'b');
-    assert.equal(ler().a.moedas, 900);
-    assert.equal(ler().b.moedas, 800);
+    // A animação já não suspende a liquidação de nenhuma das duas apostas.
+    assert.equal(ler().a.moedas, 1100);
+    assert.equal(ler().b.moedas, 1200);
     await rodar(comandosEconomia, 'depositar', ['300'], 'b');
     await rodar(comandosSocial, 'setnick', ['Gamma revisado'], 'c');
     const atualizado = ler();

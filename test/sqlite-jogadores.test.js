@@ -142,7 +142,8 @@ test('MB-043: economia executa comandos e suspense no SQLite sem perder outro jo
     salvarJogadores(db,jogadores);
     const sock={ sendMessage:async()=>true };
     t.mock.method(Math,'random',()=>0.9);
-    const executar=(user,command,args)=>comandosEconomia(sock,'grupo-fixture',{},lerJogadores(db),user,command,args,db);
+    let seq = 0;
+    const executar=(user,command,args)=>comandosEconomia(sock,'grupo-fixture',{key:{id:String(++seq)},messageTimestamp:1},lerJogadores(db),user,command,args,db);
     const aposta=executar('a','apostar',['dados','100','alto']);
     await executar('b','depositar',['200']);
     await aposta;

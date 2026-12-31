@@ -34,8 +34,9 @@ function ambiente(t) {
         profilePictureUrl: async () => { throw new Error('Sem foto'); }
     };
     t.mock.method(require('axios'), 'get', async () => { throw new Error('Offline'); });
+    let seq = 0;
     function executar(modulo, comando, args = [], id = 'a', dados = db) {
-        const params = [sock, 'grupo', { message: {} }, dados, id, comando, args];
+        const params = [sock, 'grupo', { key: { id: String(++seq) }, messageTimestamp: 1, message: {} }, dados, id, comando, args];
         if (modulo !== comandosEconomia) params.push('normal');
         return modulo(...params, arquivo);
     }
