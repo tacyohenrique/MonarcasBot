@@ -101,10 +101,13 @@ test('MB-028: duelo legado persiste antes de rede, não repõe o saldo de outro 
     const { arquivo, sock, rodar, ler } = ambiente(t);
     let resolver;
     const aguardando = new Promise(r => { resolver = r; });
-    const sockDuelo = { sendMessage: async () => { await aguardando; return true; } };
+    const A='100001@s.whatsapp.net',B='100002@s.whatsapp.net',G='10001@g.us';
+    const dados=ler();dados[A]=dados.a;dados[B]=dados.b;delete dados.a;delete dados.b;salvarJogadores(arquivo,dados);
+    const sockDuelo = { groupMetadata:async id=>({id,participants:[{id:A},{id:B}]}),sendMessage: async () => { await aguardando; return true; } };
     t.mock.method(Math, 'random', () => 0.9);
-    const dueloPendente = duelo(sockDuelo,'grupo-a',{message:{extendedTextMessage:{contextInfo:{participant:'b'}}}},ler(),'a',[],'ensolarado',arquivo);
-    assert.ok(ler().a.hp < 100 || ler().b.hp < 100);
+    const dueloPendente = duelo(sockDuelo,G,{message:{extendedTextMessage:{contextInfo:{participant:B}}}},ler(),A,[],'ensolarado',arquivo);
+    await new Promise(r=>setImmediate(r)); // metadata é verificada antes de tocar saldo/HP
+    assert.ok(ler()[A].hp < 100 || ler()[B].hp < 100);
     await rodar(comandosEconomia, 'depositar', ['200'], 'c');
     resolver();
     await dueloPendente;
@@ -134,35 +137,38 @@ test('MB-034: abraço jogador-bot uma vez por dia entre grupos; outros pares e n
 });
 
 test('MB-034: PvP usa IDs canônicos mesmo com novo apelido, limita par e transfere apenas saldo disponível', async t => {
-    const { arquivo, rodar, ler, mensagens } = ambiente(t);
+    const { arquivo, rodar, ler, mensagens, sock } = ambiente(t);
     t.mock.timers.enable({apis:['Date'], now:new Date('2026-12-30T02:59:59Z')});
     t.mock.method(Math, 'random', () => 0.9);
+    const A='100001@s.whatsapp.net', B='100002@s.whatsapp.net', C='100003@s.whatsapp.net', G='10001@g.us';
+    sock.groupMetadata=async id=>({id,participants:[{id:A},{id:B},{id:C}]});
     const db = ler();
-    db.a.moedas = 0; db.b.moedas = 3; db.a.hp = 200; db.b.hp = 1;
+    for(const [k,id] of [['a',A],['b',B],['c',C]]) {db[id]=db[k];delete db[k];}
+    db[A].moedas = 0; db[B].moedas = 3; db[A].hp = 200; db[B].hp = 1;
     salvarJogadores(arquivo,db);
-    await rodar(comandosMundo,'pvp',['Beta'],'a');
-    await rodar(comandosMundo,'pvp',['aceitar'],'b');
-    assert.equal(ler().a.moedas,3);
-    assert.equal(ler().b.moedas,0);
-    assert.ok(ler().a.xp>0);
-    const xp = ler().a.xp;
-    await rodar(comandosSocial,'setnick',['Alpha novo'],'a');
-    await rodar(comandosMundo,'pvp',['Alpha novo'],'b');
+    await rodar(comandosMundo,'pvp',['Beta'],A,G);
+    await rodar(comandosMundo,'pvp',['aceitar'],B,G);
+    assert.equal(ler()[A].moedas,3);
+    assert.equal(ler()[B].moedas,0);
+    assert.ok(ler()[A].xp>0);
+    const xp = ler()[A].xp;
+    await rodar(comandosSocial,'setnick',['Alpha novo'],A,G);
+    await rodar(comandosMundo,'pvp',['Alpha novo'],B,G);
     assert.match(mensagens.at(-1),/já duelou hoje/);
-    await rodar(comandosMundo,'pvp',['aceitar'],'a');
-    assert.equal(ler().a.xp,xp);
-    assert.equal(ler().b.xp,0);
+    await rodar(comandosMundo,'pvp',['aceitar'],A,G);
+    assert.equal(ler()[A].xp,xp);
+    assert.equal(ler()[B].xp,0);
     // Mesmo dia, par diferente.
-    await rodar(comandosMundo,'pvp',['Gamma'],'a');
-    await rodar(comandosMundo,'pvp',['aceitar'],'c');
+    await rodar(comandosMundo,'pvp',['Gamma'],A,G);
+    await rodar(comandosMundo,'pvp',['aceitar'],C,G);
     assert.equal(ler()._VARS_.duelos.duplas.length,2);
-    const totalXp = ler().a.xp + ler().b.xp;
+    const totalXp = ler()[A].xp + ler()[B].xp;
     t.mock.timers.tick(2000);
-    await rodar(comandosMundo,'pvp',['Beta'],'a');
-    await rodar(comandosMundo,'pvp',['aceitar'],'b');
+    await rodar(comandosMundo,'pvp',['Beta'],A,G);
+    await rodar(comandosMundo,'pvp',['aceitar'],B,G);
     assert.equal(ler()._VARS_.duelos.duplas.length,1);
-    assert.ok(ler().a.xp + ler().b.xp > totalXp);
-    assert.equal(ler().a.moedas + ler().b.moedas + ler().c.moedas,1003);
+    assert.ok(ler()[A].xp + ler()[B].xp > totalXp);
+    assert.equal(ler()[A].moedas + ler()[B].moedas + ler()[C].moedas,1003);
 });
 
 test('MB-034: vitalidade em combate conserva HP/MP atuais e fora do combate mantém progressão', async t => {

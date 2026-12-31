@@ -2,6 +2,8 @@
 const { diaAtual, salvarJogadores } = require('../../engine/jogadores');
 const { ganharXp } = require('../../engine/progressao');
 const { normalizarBusca } = require('../../engine/busca');
+const { membrosPvP, linhaMembro } = require('../../engine/membros-pvp');
+const { normalizarJid } = require('../../engine/dono');
 const { calcularStatus, renderizarBatalha } = require('../../engine/sistemas');
 
 // Convites pendentes (em memória — reseta com o bot)
@@ -73,6 +75,8 @@ function batalharPvP(p1, p2, nome1, nome2, climaGlobal) {
 }
 
 async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath) {
+    if (!from.endsWith('@g.us')) return sock.sendMessage(from, { text: '❌ Os convites PvP só funcionam em grupos.' });
+    user = normalizarJid(user);
     const p = db[user];
     if (!p) return sock.sendMessage(from, { text: '❌ Crie sua conta com .classe primeiro.' });
 
@@ -96,6 +100,13 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
             return sock.sendMessage(from, { text: '⌛ O convite expirou! Peça para desafiar novamente.' });
         }
 
+        const membros = await membrosPvP(sock, from);
+        const origem = linhaMembro(membros, convite.desafianteId);
+        const destino = linhaMembro(membros, user);
+        // Outra resposta pode ter removido o convite durante a consulta dos membros.
+        if (!origem || !destino || origem === destino || Date.now() - convite.timestamp >= CONVITE_EXPIRACAO || convitesPendentes.get(minhaChave) !== convite) {
+            return sock.sendMessage(from, { text: '❌ Convite indisponível neste grupo.' });
+        }
         const desafiante = db[convite.desafianteId];
         if (!desafiante) {
             convitesPendentes.delete(minhaChave);
@@ -161,8 +172,17 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
     if (acao === 'recusar') {
         if (!convitesPendentes.has(minhaChave)) return sock.sendMessage(from, { text: '❌ Nenhum convite pendente.' });
         const convite = convitesPendentes.get(minhaChave);
+        if (Date.now() - convite.timestamp >= CONVITE_EXPIRACAO) {
+            convitesPendentes.delete(minhaChave);
+            return sock.sendMessage(from, { text: '⌛ O convite expirou.' });
+        }
+        const membros = await membrosPvP(sock, from);
+        const origem = linhaMembro(membros, convite.desafianteId);
+        const destino = linhaMembro(membros, user);
+        if (!origem || !destino || origem === destino || Date.now() - convite.timestamp >= CONVITE_EXPIRACAO || convitesPendentes.get(minhaChave) !== convite) {
+            return sock.sendMessage(from, { text: '❌ Convite indisponível neste grupo.' });
+        }
         convitesPendentes.delete(minhaChave);
-        if (Date.now() - convite.timestamp >= CONVITE_EXPIRACAO) return sock.sendMessage(from, { text: '⌛ O convite expirou.' });
         const desafiante = db[convite.desafianteId];
         await sock.sendMessage(from, {
             text: `🚫 *${p.nome}* recusou o duelo${desafiante ? ` de *${desafiante.nome}*` : ''}.`
@@ -174,21 +194,29 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
     // 📨 ENVIAR CONVITE
     // ─────────────────────────────
     // Tenta resolver o alvo por: @menção → número → nickname
-    const mencao = message.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
-    let alvoId = mencao;
-
-    if (!alvoId && args[0]) {
-        const numArg = args[0].replace(/\D/g, '');
-        if (numArg.length > 7) {
-            // É um número de telefone
-            alvoId = db[`${numArg}@s.whatsapp.net`] ? `${numArg}@s.whatsapp.net`
-                   : db[`${numArg}@lid`]            ? `${numArg}@lid`
-                   : null;
+    const mencoes = message.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+    const membros = await membrosPvP(sock, from);
+    const origem = linhaMembro(membros, user);
+    if (!origem) return sock.sendMessage(from, { text: '❌ Jogador indisponível neste grupo.' });
+    const contasDoGrupo = Object.fromEntries(Object.entries(db).filter(([id]) => Boolean(linhaMembro(membros,id))));
+    let alvoId = mencoes.length === 1 ? normalizarJid(mencoes[0]) : null;
+    if (!mencoes.length && args[0]) {
+        const consulta = args.join(' ').trim();
+        if (/^\+?[0-9]{8,15}$/.test(consulta)) {
+            // Um número de telefone identifica somente um JID explícito ou
+            // a conta de um alias confiavelmente associado pela metadata.
+            alvoId = consulta.replace(/^\+/,'') + '@s.whatsapp.net';
         } else {
-            // Trata como nickname (pode ter espaços: .pvp Rei dos Magos)
-            alvoId = buscarPorNick(db, args.join(' '));
+            alvoId = buscarPorNick(contasDoGrupo, consulta);
         }
     }
+    const alvoMembro = linhaMembro(membros, alvoId);
+    if (alvoMembro) {
+        const contas = alvoMembro.filter(id => Object.hasOwn(contasDoGrupo,id));
+        alvoId = contas.length === 1 ? contas[0] : null;
+    } else alvoId = null;
+    if (alvoMembro && alvoMembro === origem) return sock.sendMessage(from, { text: '❌ Você não pode duelar consigo mesmo.' });
+    if (!alvoId && (mencoes.length || args.length)) return sock.sendMessage(from, { text: '❌ Jogador indisponível neste grupo.' });
 
     if (!alvoId) {
         return sock.sendMessage(from, {

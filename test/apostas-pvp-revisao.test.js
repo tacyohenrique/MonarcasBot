@@ -80,20 +80,38 @@ test('convites são isolados por grupo e destinatário; recusa e aceite legítim
     const {arquivo,ler}=ambiente(t);
     t.mock.method(require('axios'),'get',async()=>{throw Error('imagem de teste offline');});
     const mensagens=[];
-    const sock={sendMessage:async(g,c)=>{mensagens.push(c.text || c.caption);return true;}};
+    const A='100001@s.whatsapp.net', B='100002@s.whatsapp.net', C='100003@s.whatsapp.net', G='10001@g.us', H='10002@g.us';
+    const db=ler(); for(const [k,jid] of [['a',A],['b',B],['c',C]]) {db[jid]=db[k];delete db[k];} salvarJogadores(arquivo,db);
+    const canais=new Map([[G,[{id:A},{id:B},{id:C}]],[H,[{id:A},{id:B},{id:C}]]]);
+    const sock={groupMetadata:async id=>({id,participants:canais.get(id)}),sendMessage:async(g,c)=>{mensagens.push(c.text || c.caption);return true;}};
     const rodar=(grupo,user,...args)=>pvp(sock,grupo,{message:{}},ler(),user,args,'ensolarado',arquivo);
-    await rodar('sala-A','a','Beta');
-    for(const [grupo,user,acao] of [['sala-B','b','recusar'],['sala-B','b','aceitar'],['sala-A','c','recusar'],['sala-A','c','aceitar']]){
+
+    canais.set(H,[{id:A},{id:C}]);
+    await rodar(H,A,'Beta'); assert.match(mensagens.at(-1),/indisponível/); assert.doesNotMatch(mensagens.at(-1),/Beta/);
+    const mencao={message:{extendedTextMessage:{contextInfo:{mentionedJid:[B]}}}};
+    await pvp(sock,H,mencao,ler(),A,[],'ensolarado',arquivo);
+    assert.match(mensagens.at(-1),/indisponível/);
+    canais.set(H,[{id:A},{id:B},{id:C}]);
+    await rodar(G,A,'Beta');
+    for(const [grupo,user,acao] of [[H,B,'recusar'],[H,B,'aceitar'],[G,C,'recusar'],[G,C,'aceitar']]){
         await rodar(grupo,user,acao);
         const resposta=mensagens.at(-1);
         assert.match(resposta,/convite.*pendente/i);assert.doesNotMatch(resposta,/Alfa|Beta|Gama/);
     }
-    await rodar('sala-B','c','Beta'); assert.match(mensagens.at(-1),/DESAFIO/);
-    await rodar('sala-B','b','recusar'); assert.match(mensagens.at(-1),/recusou.*Gama/);
+    await rodar(H,C,'Beta'); assert.match(mensagens.at(-1),/DESAFIO/);
+    await rodar(H,B,'recusar'); assert.match(mensagens.at(-1),/recusou.*Gama/);
     assert.equal(ler()._VARS_,undefined);
-    await rodar('sala-A','b','aceitar'); assert.match(mensagens.at(-1),/VENCEDOR/);
+
+    canais.set(G,[{id:B},{id:C}]);
+    for(const acao of ['aceitar','recusar']) {
+        await rodar(G,B,acao);
+        assert.match(mensagens.at(-1),/indisponível/); assert.doesNotMatch(mensagens.at(-1),/Alfa/);
+        assert.equal(ler()._VARS_,undefined);
+    }
+    canais.set(G,[{id:A},{id:B},{id:C}]);
+    await rodar(G,B,'aceitar'); assert.match(mensagens.at(-1),/VENCEDOR/);
     const salvo=ler();assert.equal(salvo._VARS_.duelos.duplas.length,1);
-    await rodar('sala-A','b','aceitar'); assert.match(mensagens.at(-1),/convite.*pendente/i);
+    await rodar(G,B,'aceitar'); assert.match(mensagens.at(-1),/convite.*pendente/i);
     assert.deepEqual(ler(),salvo);
 });
 

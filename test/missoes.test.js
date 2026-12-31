@@ -36,7 +36,7 @@ function ambiente(t) {
     t.mock.method(require('axios'), 'get', async () => { throw new Error('Offline'); });
     let seq = 0;
     function executar(modulo, comando, args = [], id = 'a', dados = db) {
-        const params = [sock, 'grupo', { key: { id: String(++seq) }, messageTimestamp: 1, message: {} }, dados, id, comando, args];
+        const params = [sock, comando === 'pvp' ? '10001@g.us' : 'grupo', { key: { id: String(++seq) }, messageTimestamp: 1, message: {} }, dados, id, comando, args];
         if (modulo !== comandosEconomia) params.push('normal');
         return modulo(...params, arquivo);
     }
@@ -134,25 +134,28 @@ test('MB-032: dez sugestões, conta ausente, combate e erros', async t => {
 });
 
 test('MB-034: abraço diário, PvP sem criar ouro e treino em combate', async t => {
-    const { db, executar } = ambiente(t);
+    const { db, executar, sock } = ambiente(t);
     for (let i = 0; i < 2; i++) {
         await executar(comandosGerais, 'abraçar', ['pitó']);
         await executar(comandosGerais, 'aceitar');
     }
     assert.equal(db.a.xp, 100);
-    db.a.moedas = db.b.moedas = 0;
-    await executar(comandosMundo, 'pvp', ['B']);
-    await executar(comandosMundo, 'pvp', ['aceitar'], 'b');
-    assert.equal(db.a.moedas + db.b.moedas, 0);
-    const xp = db.a.xp + db.b.xp;
+    const A='100001@s.whatsapp.net', B='100002@s.whatsapp.net';
+    sock.groupMetadata=async id=>({id,participants:[{id:A},{id:B}]});
+    db[A]=db.a;db[B]=db.b;delete db.a;delete db.b;
+    db[A].moedas = db[B].moedas = 0;
+    await executar(comandosMundo, 'pvp', ['B'], A);
+    await executar(comandosMundo, 'pvp', ['aceitar'], B);
+    assert.equal(db[A].moedas + db[B].moedas, 0);
+    const xp = db[A].xp + db[B].xp;
     assert.ok(xp > 100);
-    await executar(comandosMundo, 'pvp', ['A'], 'b');
-    await executar(comandosMundo, 'pvp', ['aceitar']);
-    assert.equal(db.a.xp + db.b.xp, xp);
-    Object.assign(db.a, { hp: 10, mp: 0, combate: { ativo: true } });
-    await executar(comandosPersonagem, 'upar', ['vit', '1']);
-    assert.equal(db.a.hp, 10);
-    assert.equal(db.a.mp, 0);
+    await executar(comandosMundo, 'pvp', ['A'], B);
+    await executar(comandosMundo, 'pvp', ['aceitar'], A);
+    assert.equal(db[A].xp + db[B].xp, xp);
+    Object.assign(db[A], { hp: 10, mp: 0, combate: { ativo: true } });
+    await executar(comandosPersonagem, 'upar', ['vit', '1'], A);
+    assert.equal(db[A].hp, 10);
+    assert.equal(db[A].mp, 0);
 });
 
 test('MB-031: vitória libera uma sala e o chefe devolve chaves da dificuldade correta', async t => {
@@ -181,9 +184,12 @@ test('MB-031: vitória libera uma sala e o chefe devolve chaves da dificuldade c
 });
 
 test('MB-034: duelo transfere somente o ouro existente', async t => {
-    const { db, executar } = ambiente(t);
-    db.a.moedas = db.b.moedas = 3;
-    await executar(comandosMundo, 'pvp', ['B']);
-    await executar(comandosMundo, 'pvp', ['aceitar'], 'b');
-    assert.deepEqual([db.a.moedas, db.b.moedas].sort(), [0, 6]);
+    const { db, executar, sock } = ambiente(t);
+    const A='100001@s.whatsapp.net', B='100002@s.whatsapp.net';
+    sock.groupMetadata=async id=>({id,participants:[{id:A},{id:B}]});
+    db[A]=db.a;db[B]=db.b;delete db.a;delete db.b;
+    db[A].moedas = db[B].moedas = 3;
+    await executar(comandosMundo, 'pvp', ['B'], A);
+    await executar(comandosMundo, 'pvp', ['aceitar'], B);
+    assert.deepEqual([db[A].moedas, db[B].moedas].sort(), [0, 6]);
 });
