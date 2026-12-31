@@ -32,9 +32,11 @@ for (const sqlite of [false,true]) test('saldo e recibo sobrevivem a envio suspe
     const suspenso = new Promise((_,reject) => { falhar = reject; });
     let envios = 0;
     const rng = t.mock.method(Math,'random',()=>0.99);
-    const primeira = apostar({sendMessage() { if (++envios === 1) return suspenso; return Promise.reject(Error('socket encerrado')); }}, m,args);
+    const ids = [];
+    const primeira = apostar({sendMessage(from, body, options) { ids.push(options?.messageId); if (++envios === 1) return suspenso; return Promise.reject(Error('socket encerrado')); }}, m,args);
     assert.equal(ler().a.moedas,1100);
     assert.equal(ler().a.apostasLiquidadas.recibos.length,1);
+    assert.equal(ler().a.apostasLiquidadas.pendentes.length,1);
     // Outro processo carrega o banco, sem memória de deduplicação anterior.
     const child = spawnSync(process.execPath, ['-e', `const {liquidarAposta}=require('./src/engine/apostas'); Math.random=()=>{throw Error('não ressorteie')};console.log(liquidarAposta('sala-a',JSON.parse(process.argv[2]),'a',['dados','100','alto'],process.argv[1]).texto)`, arquivo, JSON.stringify(m)],
         { cwd:path.resolve(__dirname,'..'),encoding:'utf8' });
@@ -42,8 +44,41 @@ for (const sqlite of [false,true]) test('saldo e recibo sobrevivem a envio suspe
     assert.match(child.stdout,/VITÓRIA/);
     falhar(Error('desconectado'));
     assert.equal(await primeira, true);
+    assert.equal(ids.shift(), undefined);
+    await apostar({sendMessage:async(from, body, options)=>{ ids.push(options?.messageId); return true; }},msg('outra',101),['moeda','50','cara']);
+    assert.ok(ids[0]);
+    assert.equal(ids[1], ids[0]);
+    assert.notEqual(ids[2], ids[0]);
+    assert.equal(ler().a.apostasLiquidadas.pendentes.length,0);
+    assert.equal(ler().a.moedas,1050);
+    assert.equal(rng.mock.callCount(),3);
+    let enviosReplay=0;
+    await apostar({sendMessage:async()=>{enviosReplay++;return true;}},m,args);
+    assert.equal(enviosReplay,0);
+    assert.equal(ler().a.moedas,1050);
+    assert.equal(rng.mock.callCount(),3);
+});
+
+for (const sqlite of [false,true]) test('replay concorrente não envia duas vezes o mesmo resultado: '+(sqlite?'SQLite':'JSON'), async t => {
+    const { ler, apostar, msg } = ambiente(t,sqlite);
+    let concluir;
+    const transporte = new Promise(resolve => { concluir = resolve; });
+    let envios = 0;
+    t.mock.method(Math,'random',()=>0.1);
+    const sock = { sendMessage() { envios++; return transporte; } };
+    const mensagem = msg('mesma-aposta');
+    const args = ['moeda','100','cara'];
+
+    const original = apostar(sock,mensagem,args);
+    assert.equal(ler().a.apostasLiquidadas.pendentes.length,1);
+    const replay = apostar(sock,mensagem,args);
+    await replay;
+    assert.equal(envios,1);
     assert.equal(ler().a.moedas,1100);
-    assert.equal(rng.mock.callCount(),2);
+    concluir(true);
+    await original;
+    assert.equal(ler().a.apostasLiquidadas.pendentes.length,0);
+    assert.equal(ler().a.moedas,1100);
 });
 
 test('dois avisos de transporte permanentemente pendurados não prendem o comando',async t=>{

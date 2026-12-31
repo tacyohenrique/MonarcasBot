@@ -39,7 +39,8 @@ function liquidarAposta(from, message, user, args, arquivo) {
     if (!p) return { texto: '❌ Crie sua conta com .classe antes de apostar.' };
     const ledger = p.apostasLiquidadas ?? { ate: 0, recibos: [] };
     const anterior = ledger.recibos.find(r => r.id === chave);
-    if (anterior) return { texto: renderizar(anterior).texto };
+    if (anterior) return { texto: renderizar(anterior).texto, pendente: ledger.pendentes?.find(r => r.id === chave), existente: true };
+    if ((ledger.pendentes?.length ?? 0) >= LIMITE_RECIBOS) return { texto: '⚠️ Há resultados aguardando entrega. Tente novamente em instantes.' };
     // Uma mensagem já expulsa do histórico não pode se tornar uma aposta nova.
     if (instante <= ledger.ate) return { texto: '⚠️ Mensagem antiga. Nenhuma nova aposta registrada.' };
     const jogo = args[0]?.toLowerCase(), valor = Number(args[1]), escolha = args[2]?.toLowerCase();
@@ -62,8 +63,17 @@ function liquidarAposta(from, message, user, args, arquivo) {
         ledger.ate = Math.max(ledger.ate, ledger.recibos.shift().instante);
     }
     p.apostasLiquidadas = ledger;
+    ledger.pendentes ??= [];
+    ledger.pendentes.push({ id: chave, from, texto });
     salvarJogadores(arquivo, db);
-    return { texto, primeiroDado: jogo === 'dados' ? dados[0] : undefined };
+    return { texto, primeiroDado: jogo === 'dados' ? dados[0] : undefined, pendente: ledger.pendentes.at(-1) };
 }
 
-module.exports = { liquidarAposta };
+function concluirAviso(arquivo, user, id) {
+    const db = lerJogadores(arquivo), p = db[user];
+    if (!p?.apostasLiquidadas?.pendentes) return;
+    p.apostasLiquidadas.pendentes = p.apostasLiquidadas.pendentes.filter(r => r.id !== id);
+    salvarJogadores(arquivo, db);
+}
+
+module.exports = { liquidarAposta, concluirAviso };

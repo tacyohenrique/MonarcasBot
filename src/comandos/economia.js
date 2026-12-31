@@ -2,7 +2,7 @@
 const { salvarJogadores } = require('../engine/jogadores');
 const { ITENS, POCOES, PETS_DATA, PRECOS } = require('../dados/constantes');
 const { buscarItem, buscarItemQuantidade, normalizarBusca, lerQuantidade } = require('../engine/busca');
-const { liquidarAposta } = require('../engine/apostas');
+const { liquidarAposta, concluirAviso } = require('../engine/apostas');
 const { calcularStatus } = require('../engine/sistemas');
 
 const OVOS = {
@@ -13,13 +13,14 @@ const VENDAVEIS = Object.fromEntries(Object.keys(PRECOS).map(id =>
     [id, { nome: id.replace(/_/g, ' '), aliases: id === 'peixe_raro' ? ['Peixe Dourado'] : [] }]));
 const CONFIRMACAO_MS = 2 * 60 * 1000;
 const saldoValido = n => Number.isSafeInteger(n) && n >= 0;
+const avisosApostaEmCurso = new Set();
 
 // Uma entrega atrasada pode terminar no transporte, mas nunca decide nem repete o pagamento.
-async function avisoAposta(sock, from, texto) {
+async function avisoAposta(sock, from, texto, messageId) {
     let timer;
     try {
         await Promise.race([
-            sock.sendMessage(from, { text: texto }),
+            sock.sendMessage(from, { text: texto }, { messageId }),
             new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Entrega indisponível')), 8000); })
         ]);
         return true;
@@ -28,6 +29,19 @@ async function avisoAposta(sock, from, texto) {
     } finally {
         clearTimeout(timer);
     }
+}
+
+async function tentarAvisoPendente(sock, playersPath, user, pendente) {
+    const chave = `${playersPath}\0${user}\0${pendente.id}`;
+    if (avisosApostaEmCurso.has(chave)) return false;
+    const atual = require('../engine/jogadores').lerJogadores(playersPath)[user];
+    if (!atual?.apostasLiquidadas?.pendentes?.some(r => r.id === pendente.id)) return false;
+    avisosApostaEmCurso.add(chave);
+    try {
+        const enviado = await avisoAposta(sock, pendente.from, pendente.texto, pendente.id);
+        if (enviado) concluirAviso(playersPath, user, pendente.id);
+        return enviado;
+    } finally { avisosApostaEmCurso.delete(chave); }
 }
 
 function planoVenda(p, modo) {
@@ -49,6 +63,13 @@ function planoVenda(p, modo) {
 
 async function comandosEconomia(sock, from, message, db, user, command, args, playersPath) {
     let p = db[user];
+    if (p?.apostasLiquidadas?.pendentes?.length) {
+        for (const pendente of [...p.apostasLiquidadas.pendentes].filter(r => r.from === from)) {
+            await tentarAvisoPendente(sock, playersPath, user, pendente);
+        }
+        p = (require('../engine/jogadores').lerJogadores(playersPath))[user];
+        db[user] = p;
+    }
     
     // 🏪 --- LOJA GERAL E ANIMAIS ---
     if (command === 'loja') {
@@ -212,7 +233,8 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             const enviado = await avisoAposta(sock, from, `🎲 *A SORTE FOI LANÇADA...*\n\n1º Dado: 🟥 *[ ${resultado.primeiroDado} ]*\n\n_O segundo dado está girando no tabuleiro..._ 😰`);
             if (enviado) await new Promise(r => setTimeout(r, 2500));
         }
-        await avisoAposta(sock, from, resultado.texto);
+        if (resultado.pendente) await tentarAvisoPendente(sock, playersPath, user, resultado.pendente);
+        else if (!resultado.existente) await avisoAposta(sock, from, resultado.texto);
         return true; // o roteador não deve repetir um efeito após falha de entrega.
     }
 
