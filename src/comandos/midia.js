@@ -535,7 +535,7 @@ async function comandosMidia(sock, from, msg, db, user, command, args, msgType, 
         const autor = normalizarJid(user);
         const citado = normalizarJid(contexto?.participant);
         const qm = desembrulharEfemera(contexto?.quotedMessage);
-        const negar = () => sock.sendMessage(from, { text: '💬 Responda a uma mensagem normal de sua autoria, deste mesmo chat, com .quote. Citações de terceiros não são geradas sem autorização.' });
+        const negar = () => sock.sendMessage(from, { text: '💬 Responda a uma mensagem normal enviada pela sua conta neste mesmo chat, com .quote. O bot não gera citações de outras contas.' });
         if (!desembrulharEfemera(msg.message) || !autor || !citado || !qm || typeof contexto.stanzaId !== 'string' || !contexto.stanzaId.trim() ||
             msg.key?.remoteJid !== from || (contexto.remoteJid && contexto.remoteJid !== from)) return negar();
 
@@ -549,10 +549,12 @@ async function comandosMidia(sock, from, msg, db, user, command, args, msgType, 
         } else if (normalizarJid(from) !== autor || autor !== citado) return negar();
 
         const fonte = qm.conversation || qm.extendedTextMessage?.text || qm.imageMessage?.caption || qm.videoMessage?.caption;
-        if (typeof fonte !== 'string' || !fonte.trim()) return negar();
+        if (typeof fonte !== 'string') return negar();
         // O texto é fornecido pelo solicitante, não um atestado de autoria:
         // não usar aliases customizados nem atribuir a um terceiro.
-        const chars = [...fonte.replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').trim()];
+        const visivel = fonte.replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').trim();
+        if (!/[^\s\p{Cf}]/u.test(visivel)) return negar();
+        const chars = [...visivel];
         const texto = chars.slice(0,200).join('') + (chars.length > 200 ? '…' : '');
         const escapeXml = t => t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
         const linhas = [];

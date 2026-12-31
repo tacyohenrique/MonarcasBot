@@ -31,7 +31,7 @@ test('nega terceiro, outro chat, origem incoerente, ID ausente e conteúdo prote
  const casos=[{participant:B},{participant:'10000333@s.whatsapp.net'},{remote:H},{origem:H},{id:''},{quote:{viewOnceMessageV2:{message:{imageMessage:{caption:'segredo fictício'}}}}},{quote:{imageMessage:{viewOnce:true,caption:'segredo fictício'}}},{quote:{protocolMessage:{},conversation:'segredo fictício'}}];
  for(const c of casos) {
   const m=await rodar(c);
-  assert.equal(m.image,undefined);assert.match(m.text,/sua autoria/);
+  assert.equal(m.image,undefined);assert.match(m.text,/enviada pela sua conta/);
  }
  membros.push({id:L,phoneNumber:B});
  const ambiguo=await rodar({user:L,participant:A});
@@ -41,4 +41,12 @@ test('chat privado aceita identidade exata do solicitante, não contato citado',
  const {rodar}=fixture(t);
  assert.ok((await rodar({from:A})).image);
  assert.equal((await rodar({from:A,participant:B})).image,undefined);
+});
+
+test('texto vazio após normalizar controles não gera PNG',async t=>{
+ const {rodar}=fixture(t);
+ for(const texto of ['\u0007', ' \u0007\n\t ', '\u200b\u200d']) {
+  const resposta=await rodar({quote:{conversation:texto}});
+  assert.equal(resposta.image,undefined);assert.match(resposta.text,/enviada pela sua conta/);
+ }
 });
