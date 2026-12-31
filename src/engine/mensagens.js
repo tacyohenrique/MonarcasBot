@@ -1,8 +1,13 @@
+const { extrairSelecaoMenu } = require("./menu");
+
 // Processa apenas eventos ao vivo, sem normalizadores que abram mídia de visualização única.
 function restrita(message) {
     return Boolean(message.viewOnceMessage || message.viewOnceMessageV2 ||
         message.viewOnceMessageV2Extension || message.imageMessage?.viewOnce ||
-        message.videoMessage?.viewOnce || message.audioMessage?.viewOnce);
+        message.videoMessage?.viewOnce || message.audioMessage?.viewOnce ||
+        message.documentWithCaptionMessage || message.editedMessage || message.associatedChildMessage ||
+        message.groupStatusMessage || message.groupStatusMessageV2 || message.groupStatusMentionMessage ||
+            message.pollCreationOptionImageMessage || message.audioStickerMessage);
 }
 
 function desembrulharEfemera(message) {
@@ -23,7 +28,7 @@ function prepararMensagem(raw, inicio) {
     if (!Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp < inicio) return null;
     let message = desembrulharEfemera(raw.message);
     if (!message) return null;
-    for (const tipo of ['extendedTextMessage', 'imageMessage', 'videoMessage']) {
+    for (const tipo of ['extendedTextMessage', 'imageMessage', 'videoMessage', 'interactiveResponseMessage', 'buttonsResponseMessage']) {
         const content = message[tipo];
         const context = content?.contextInfo;
         if (!context?.quotedMessage) continue;
@@ -52,7 +57,7 @@ function criarFilaMensagens(limite = 128) {
 
 function mensagemComando(message) {
     const text = message.conversation || message.extendedTextMessage?.text ||
-        message.imageMessage?.caption || message.videoMessage?.caption;
+        message.imageMessage?.caption || message.videoMessage?.caption || extrairSelecaoMenu(message);
     return typeof text === 'string' && text.startsWith('.');
 }
 

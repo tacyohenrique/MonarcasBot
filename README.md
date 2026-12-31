@@ -1,12 +1,12 @@
 # MonarcasBot
 
-**Português** · [English](README.en.md)
+**Português** · [English](README.en.md) · [Repositório](https://github.com/tacyohenrique/MonarcasBot) · [Versão](package.json)
 
 Bot de RPG para WhatsApp com criação de personagens, missões, duelos, dungeons, raids e economia virtual. Também inclui figurinhas, efeitos de imagem e áudio, sorteios e dados.
 
 ## Executar
 
-**Requisitos:** Node.js 22 ou mais recente, npm, acesso à internet e uma conta de WhatsApp autorizada para o bot.
+**Requisitos:** Node.js 22.13 ou mais recente, npm, acesso à internet e uma conta de WhatsApp autorizada para o bot.
 
 1. Na raiz do repositório, copie `.env.example` para `.env` e configure as variáveis abaixo.
 2. Instale as dependências e inicie o bot:
@@ -25,6 +25,9 @@ O comando `npm run dev` inicia o bot com reinício automático ao editar código
 | Variável | Obrigatória | Descrição |
 | --- | --- | --- |
 | `NUMERO_DONO` | Sim | JID completo da conta proprietária, incluindo o sufixo do WhatsApp. Não use apenas o número. |
+| `LID_DONO` | Não | JID @lid da mesma conta, previamente verificado e configurado explicitamente. Não é inferido pelo número. |
+| `MONARCAS_API_BASE_URL` | Não | Origem HTTPS da API; padrão `https://monarcas-api.vercel.app`. |
+| `CLASSE_SECRETA_HABILITADA` | Não | Padrão false; mesmo true não concede a classe até o requisito ser aprovado e implementado. |
 | `LOG_LEVEL` | Não | Use `debug` para habilitar mensagens adicionais de diagnóstico. O exemplo utiliza `info`. |
 
 O bot usa o prefixo `.` nos comandos. As configurações técnicas em [src/config.js](src/config.js) incluem o limite de três solicitações por usuário em cinco segundos, o intervalo de 30 minutos para mudanças climáticas e o caminho dos dados do RPG.
@@ -36,20 +39,50 @@ Mantenha apenas uma instância ativa por sessão. Se a sessão for substituída 
 - [index.js](index.js): conexão Baileys com o WhatsApp, leitura de mensagens, prefixo, permissões, limite de solicitações e encaminhamento dos comandos.
 - [src/comandos/](src/comandos/): módulos por categoria, incluindo os subcomandos de exploração do mundo.
 - [src/engine/](src/engine/): regras do RPG, cálculo de atributos e combates, persistência e respostas.
-- [src/dados/](src/dados/): constantes do jogo e arquivos JSON locais criados durante a execução.
+- [src/dados/](src/dados/): constantes do jogo, banco SQLite local e configurações de permissões.
 - **Mídia:** Sharp e FFmpeg processam imagens, vídeos e áudios comuns. O bot ignora mensagens de visualização única e referências a elas.
-- **Renderização externa:** batalhas e dungeons solicitam imagens ao endpoint `GET /api/batalha` da [Monarcas API](https://github.com/tacyohenrique/monarcas-api), hospedada separadamente na Vercel. As requisições incluem o nome e os atributos do personagem. O comando `.perfil` usa o endpoint `GET /api/teste` e inclui também a URL da foto de perfil do WhatsApp (quando disponível; caso contrário, usa uma imagem padrão). Essas informações são enviadas ao serviço externo para gerar a imagem. Use apelidos que não identifiquem pessoas reais, contas e grupos autorizados, e consulte apenas perfis de participantes que autorizaram esse uso. Há respostas textuais quando a renderização falha; o progresso permanece no bot.
+- **Renderização externa:** batalhas e dungeons solicitam imagens ao endpoint `GET /api/batalha` da [Monarcas API](https://github.com/tacyohenrique/monarcas-api), hospedada separadamente na Vercel, em [monarcas-api.vercel.app](https://monarcas-api.vercel.app). As requisições incluem o nome e os atributos do personagem. O comando `.perfil` usa o endpoint `GET /api/teste` e inclui também a URL da foto de perfil do WhatsApp (quando disponível; caso contrário, usa uma imagem padrão). Essas informações são enviadas ao serviço externo para gerar a imagem. Use apelidos que não identifiquem pessoas reais, contas e grupos autorizados, e consulte apenas perfis de participantes que autorizaram esse uso. Há respostas textuais quando a renderização falha; o progresso permanece no bot.
 
 ### Dados locais
 
 | Caminho | Finalidade |
 | --- | --- |
 | `auth_info/` | Credenciais da sessão Baileys. |
-| `src/dados/players.json` | Personagens, progresso e estado do RPG. |
+| `src/dados/players.sqlite` | Personagens, progresso e estado do RPG (transações SQLite). |
+| `src/dados/players.json` | Origem legada, mantida privada e intacta após migração. |
+| `src/dados/backups/` | Cópias privadas consistentes, uma por data UTC (7 dias). |
 | `src/dados/permissoes.json` | Manutenção, listas de acesso e bloqueios. |
 | `tmp/` | Arquivos temporários do processamento de mídia. |
 
 Esses arquivos, junto com `.env`, são ignorados pelo Git. Mantenha cópias privadas dos dados do RPG; não os publique no repositório.
+
+### Migração JSON → SQLite (sem perder dados)
+
+Pare o bot e mantenha uma cópia privada do JSON original. Se houver `players.json` sem SQLite, o bot se recusa a iniciar para evitar criar um RPG vazio. Na raiz:
+
+```sh
+npm run db:migrate -- src/dados/players.json src/dados/players.sqlite
+npm run db:verify -- src/dados/players.sqlite
+```
+
+O migrador conserva cada registro e todos os campos, inclusive estado global, guildas e inventários. Não altera a origem, não sobrescreve um destino existente e não exibe dados dos jogadores. A rotina de gravação usa transações SQLite por registros alterados; conflitos na mesma ficha são rejeitados.
+
+### Backup diário e restauração
+
+A primeira cópia é feita antes da conexão; o processo verifica a necessidade de backup a cada hora, com uma cópia consistente por data UTC e retenção de sete dias (incluindo hoje), sem inventar cópias para dias em que ficou desligado. Para uma cópia manual:
+
+```sh
+npm run db:backup -- src/dados/players.sqlite src/dados/backups
+```
+
+Para recuperar, **pare o bot**, preserve o banco atual e eventuais arquivos auxiliares em uma pasta privada e escolha a data desejada no diretório de backups. Substitua AAAA-MM-DD pela data:
+
+```sh
+npm run db:restore -- src/dados/backups/players-AAAA-MM-DD.sqlite src/dados/players-restored.sqlite
+npm run db:verify -- src/dados/players-restored.sqlite
+```
+
+O destino de restauração deve ser novo. Depois de verificar, guarde o banco antigo (e seus arquivos auxiliares, se existirem) fora do caminho ativo, renomeie a cópia verificada para `src/dados/players.sqlite` e só então reinicie. Não restaure sobre um banco em uso. Guarde backups, migrações e dados reais fora do Git; o diretório padrão de backups é privado.
 
 ## Catálogo de comandos
 
@@ -77,7 +110,7 @@ Exemplos:
 
 ## Testes e CI
 
-Com Node.js 22, execute na raiz:
+Com Node.js 22.13+, execute na raiz:
 
 ```sh
 npm ci
@@ -85,11 +118,11 @@ npm test
 npm run audit
 ```
 
-Os testes Node.js usam socket simulado e dados fictícios em arquivos temporários. Cobrem utilidades como dados, além de regressões de RPG envolvendo economia, poções, raids, dungeons, PvP e respostas. Os testes de mídia exercitam imagens sintéticas com Sharp real; WhatsApp, FFmpeg e chamadas externas são simulados. Não é necessário configurar a conta, gerar uma sessão ou iniciar o WhatsApp para executá-los.
+Os testes Node.js usam socket simulado e dados fictícios em arquivos temporários, incluindo SQLite, migração de 50 fichas, rollback de transação, backup e restauração. Cobrem utilidades como dados, além de regressões de RPG envolvendo economia, poções, raids, dungeons, PvP e respostas. Os testes de mídia exercitam imagens sintéticas com Sharp real; WhatsApp, FFmpeg e chamadas externas são simulados. Não é necessário configurar a conta, gerar uma sessão ou iniciar o WhatsApp para executá-los.
 
-O [workflow de CI](.github/workflows/ci.yml) usa Node.js 22 para conferir a sintaxe de `index.js` e dos módulos em `src/`, instalar dependências pelo arquivo de lock e rodar `npm test` em pushes e PRs para `main`. A auditoria de dependências pode ser executada separadamente com `npm run audit`.
+O [workflow de CI](.github/workflows/ci.yml) usa Node.js 22 para conferir a sintaxe de `index.js` e dos módulos em `src/` e `scripts/`, instalar dependências pelo arquivo de lock, auditar produção com `npm audit --omit=dev` (falha se houver alertas) e rodar `npm test` em pushes e PRs para `main`. A mesma auditoria pode ser executada separadamente com `npm run audit`.
 
-A fila aceita mensagens novas e temporárias com prefixo de comando, ignora histórico e mídia de visualização única, mantém a ordem e deduplica IDs recentes entre reconexões no mesmo processo. Sobrecarga recebe aviso de nova tentativa. O RPG usa gravação atômica dos jogadores, limites de raid/PvP, progresso de masmorra preservado e respostas textuais quando a API de imagens falha.
+A fila aceita mensagens novas e temporárias com prefixo de comando, ignora histórico e mídia de visualização única, mantém a ordem e deduplica IDs recentes entre reconexões no mesmo processo. Sobrecarga recebe aviso de nova tentativa. O RPG usa transações SQLite dos jogadores e backup diário, limites de raid/PvP, progresso de masmorra preservado e respostas textuais quando a API de imagens falha.
 
 A suíte com socket simulado não homologa o pareamento, a entrega de mensagens, as permissões, a reconexão nem o processamento de mídia em conversas reais do WhatsApp. Valide integrações reais somente em uma conta e um grupo de teste autorizados.
 

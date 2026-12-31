@@ -1,6 +1,11 @@
 // 📂 src/comandos/social.js
 const { salvarJogadores } = require('../engine/jogadores');
-const { CLASSES } = require('../dados/constantes');
+const { CLASSES, CLASS_SKILLS, MOBS } = require('../dados/constantes');
+const { randomUUID } = require('node:crypto');
+const { classeVisivel, classeBasePublica, podeTrocarCedo, NIVEL_TROCA_GRATIS } = require('../engine/classes');
+const { pedirConfirmacao, consumirConfirmacao } = require('../engine/confirmacoes');
+const { normalizarBusca } = require('../engine/busca');
+const { limparMissaoGuilda } = require('../engine/missoes-guilda');
 const { calcularStatus } = require('../engine/sistemas');
 
 // 👇 CONFIGURAÇÃO DAS GUILDAS (ADICIONADO AQUI PARA CORRIGIR O ERRO)
@@ -12,117 +17,113 @@ const GUILDA_CONFIG = {
     }
 };
 
+function nomeOcupado(db, nome, user) {
+    const chave = normalizarBusca(nome);
+    return Object.entries(db).some(([id, conta]) => id !== user && conta?.classe && typeof conta.nome === 'string' &&
+        normalizarBusca(conta.nome) === chave);
+}
+function nomeGuilda(texto) { return texto.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR'); }
+function localizarGuilda(db, texto) {
+    const matches = Object.keys(db.guildas || {}).filter(k => nomeGuilda(k) === nomeGuilda(texto));
+    return matches.length === 1 ? matches[0] : null;
+}
+function alvoGuilda(db, g, message, texto, universo) {
+    const mencao = message.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
+    if (mencao) return universo.includes(mencao) && db[mencao]?.classe ? mencao : null;
+    const chave = normalizarBusca(texto);
+    if (!chave) return null;
+    const matches = universo.filter(id => db[id]?.classe && normalizarBusca(db[id].nome || '') === chave);
+    return matches.length === 1 ? matches[0] : null;
+}
+function removerPedidos(db, id) {
+    for (const g of Object.values(db.guildas || {})) if (Array.isArray(g?.pedidos)) g.pedidos = g.pedidos.filter(u => u !== id);
+}
 async function comandosSocial(sock, from, message, db, user, command, args, climaGlobal, playersPath) {
     let p = db[user];
     
     // Pega o nome do Zap para usar na criação de conta
     const pushName = message.pushName || "Viajante"; 
 
-    // 🛡️ --- CLASSE (CRIAR CONTA / EVOLUIR) ---
+    // Classe: uma escolha explícita, seguida de confirmação separada.
     if (command === 'classe') {
-        let p = db[user];
-        let escolha = args[0] ? args[0].toLowerCase() : null;
-
-        if (p) {
-            // Se já tem conta, checa se está tentando evoluir (Rebirth 1+)
-            if (escolha && CLASSES[escolha] && CLASSES[escolha].req_rebirth) {
-                if (p.rebirth < CLASSES[escolha].req_rebirth) {
-                    return sock.sendMessage(from, { text: `❌ Você precisa ter Rebirth ${CLASSES[escolha].req_rebirth}+ para escolher ${escolha.toUpperCase()}.` });
-                }
-                
-                if (CLASSES[escolha].base !== p.classe) {
-                    return sock.sendMessage(from, { text: `❌ A classe ${escolha.toUpperCase()} é a evolução do ${CLASSES[escolha].base.toUpperCase()}. Você é um ${p.classe.toUpperCase()}.` });
-                }
-
-                // EVOLUIR!
-                p.classe = escolha;
-                
-                // Dar as skills da nova classe
-                const { CLASS_SKILLS } = require('../dados/constantes');
-                let novasSkills = CLASS_SKILLS[escolha] || [];
-                if (!p.skills_aprendidas) p.skills_aprendidas = [];
-                
-                novasSkills.forEach(ns => {
-                    if (!p.skills_aprendidas.includes(ns)) p.skills_aprendidas.push(ns);
-                });
-
-                // Atualizar HP e MP baseados na nova classe
-                let climaAtual = climaGlobal || "sol";
-                let stats = calcularStatus(p, climaAtual);
-                p.hp = stats.maxHp;
-                p.mp = stats.maxMp;
-
-                salvarJogadores(playersPath, db);
-                return sock.sendMessage(from, { text: `🌟 *EVOLUÇÃO ALCANÇADA!* 🌟\n\nVocê despertou seu verdadeiro poder e se tornou um *${escolha.toUpperCase()}*!\nUse *.treinar skills* para ver suas habilidades divinas.` });
-            }
-
-            // Mostra menu de evolução se tiver rebirth, senão avisa que já tem conta
-            let t = `🛡️ *CLASSES & STATUS BASE*\n\n`;
-            for (let c in CLASSES) {
-                let cl = CLASSES[c];
-                if (!cl.req_rebirth) {
-                    t += `🔹 *${c.toUpperCase()}* [${cl.tipo.toUpperCase()}]\n`;
-                }
-            }
-            if (p.rebirth >= 1) {
-                t += `\n🌟 *CLASSES DESPERTAS (Rebirth 1+)* 🌟\n`;
-                for (let c in CLASSES) {
-                    let cl = CLASSES[c];
-                    if (cl.req_rebirth && cl.req_rebirth <= p.rebirth && cl.base === p.classe) {
-                        t += `✨ *${c.toUpperCase()}* [Evolução de ${cl.base.toUpperCase()}]\n`;
-                        t += `   ❤️ HP: ${cl.hp} | ⚔️ ATK: ${cl.atk} | 🛡️ DEF: ${cl.def}\n`;
-                        t += `   📝 ${cl.desc}\n\n`;
-                    }
-                }
-                return sock.sendMessage(from, { text: `❌ Você já é um ${p.classe.toUpperCase()}.\n\n` + t + `👉 Use: .classe [nome] para evoluir sua classe.` });
-            } else {
-                return sock.sendMessage(from, { text: `❌ Você já é um ${p.classe.toUpperCase()}. Para resetar use .rebirth (Nvl 50)` });
-            }
-        }
-
-        if (!escolha) {
-            let t = `🛡️ *CLASSES & STATUS BASE*\n\n`;
-            for (let c in CLASSES) {
-                let cl = CLASSES[c];
-                if (!cl.req_rebirth) {
-                    t += `🔹 *${c.toUpperCase()}* [${cl.tipo.toUpperCase()}]\n`;
-                    t += `   ❤️ HP: ${cl.hp} | ⚔️ ATK: ${cl.atk} | 🛡️ DEF: ${cl.def}\n`;
-                    t += `   📝 ${cl.desc}\n\n`;
-                }
-            }
-            return sock.sendMessage(from, { text: t + "👉 Use: .classe [nome]" });
-        }
-        
-        if (!CLASSES[escolha] || CLASSES[escolha].req_rebirth) return sock.sendMessage(from, { text: "⚠️ Classe inválida! Escolha uma classe base válida (Não evoluída)." });
-        
-        // CRIAÇÃO DO NOVO JOGADOR
-        db[user] = {
-            nome: pushName, 
-            classe: escolha,
-            rebirth: 0, 
-            nivel: 1, 
-            xp: 0, 
-            moedas: 100, 
-            pontos: 5,
-            local: 'floresta', // Começa na floresta
-            str: 5, int: 5, dex: 5, vit: 5,
-            hp: 100, mp: 50,
-            materiais: {}, 
-            missao: null,
-            equip: { nome: "Mãos Nuas", atk: 0, def: 0 },
-            guilda: null,
-            pet: null
+        const responder = texto => sock.sendMessage(from, { text: texto });
+        const entrada = args[0]?.toLowerCase();
+        const chave = `classe:${from}:${user}`;
+        const detalhes = id => {
+            const c = CLASSES[id];
+            return `*${id.toUpperCase()}* [${c.tipo.toUpperCase()}]\n❤️ HP: ${c.hp} | 🔷 MP: ${c.mp} | ⚔️ ATK: ${c.atk} | 🛡️ DEF: ${c.def}\n${c.desc}`;
         };
-
-        // Calcula status iniciais para encher a barra de vida
-        // (Usa 'sol' como padrão caso climaGlobal não venha, pra não bugar)
-        let climaAtual = climaGlobal || "sol";
-        let stats = calcularStatus(db[user], climaAtual);
-        db[user].hp = stats.maxHp;
-        db[user].mp = stats.maxMp;
-
-        salvarJogadores(playersPath, db);
-        return sock.sendMessage(from, { text: `✅ *CONTA CRIADA!* \nBem-vindo, ${pushName}! Você é um ${escolha.toUpperCase()}.\n\nUse *.explorar* para começar!` });
+        if (!entrada) {
+            const base = Object.keys(CLASSES).filter(classeBasePublica).map(detalhes).join('\n\n');
+            const evolucoes = p ? Object.keys(CLASSES).filter(id => classeVisivel(id) && CLASSES[id].req_rebirth &&
+                (p.rebirth || 0) >= CLASSES[id].req_rebirth && CLASSES[id].base === p.classe).map(detalhes) : [];
+            let menu = `🛡️ CLASSES & STATUS BASE\n\n${base}`;
+            if (p) menu += `\n\nSua classe: ${p.classe.toUpperCase()}.${podeTrocarCedo(p) ? ` Uma troca grátis até o nível ${NIVEL_TROCA_GRATIS}.` : ''}`;
+            if (evolucoes.length) menu += '\n\n🌟 EVOLUÇÕES DISPONÍVEIS\n' + evolucoes.join('\n\n');
+            return responder(menu + '\n\nUse .classe [nome], depois .classe sim.');
+        }
+        if (entrada === 'nao' || entrada === 'não' || entrada === 'cancelar') {
+            consumirConfirmacao(chave);
+            return responder('Escolha cancelada.');
+        }
+        if (entrada === 'sim' || entrada === 'confirmar') {
+            const pendente = consumirConfirmacao(chave);
+            if (!pendente) return responder('Escolha uma classe primeiro com .classe [nome].');
+            const { escolha, tipo, anterior } = pendente;
+            if (!classeVisivel(escolha)) return responder('Classe indisponível.');
+            if (tipo === 'criar' && !p && classeBasePublica(escolha)) {
+                const nomeInicial = pushName.trim() || 'Viajante';
+                let nome = nomeInicial.slice(0,25);
+                for (let i=2; nomeOcupado(db, nome, user); i++) nome = nomeInicial.slice(0,19) + ' #' + i;
+                db[user] = {
+                    nome, classe: escolha, rebirth: 0, nivel: 1, xp: 0, moedas: 100, pontos: 5,
+                    local: 'floresta', str: 5, int: 5, dex: 5, vit: 5, hp: 100, mp: 50,
+                    materiais: {}, missao: null, equip: { nome: 'Mãos Nuas', atk: 0, def: 0 },
+                    guilda: null, pet: null, skills_aprendidas: [...(CLASS_SKILLS[escolha] || [])]
+                };
+                const stats = calcularStatus(db[user], climaGlobal || 'ensolarado');
+                db[user].hp = stats.maxHp; db[user].mp = stats.maxMp;
+                salvarJogadores(playersPath, db);
+                return responder(`✅ CONTA CRIADA! Bem-vindo, ${nome}! Você é ${escolha.toUpperCase()}. Use .explorar.`);
+            }
+            if (!p || p.classe !== anterior || p.combate?.ativo || p.dungeon_estado) return responder('Seu estado mudou. Escolha novamente fora de combate.');
+            if (tipo === 'troca') {
+                if (!podeTrocarCedo(p) || !classeBasePublica(escolha)) return responder('A troca gratuita não está mais disponível.');
+                if (p.equip && p.equip.nome !== 'Mãos Nuas') {
+                    if (!p.equip.id) return responder('Equipamento antigo sem identificação. Peça revisão do dono antes da troca.');
+                    p.materiais ||= {};
+                    const qtd = p.materiais[p.equip.id] || 0;
+                    if (!Number.isSafeInteger(qtd + 1)) return responder('Mochila inválida; troca cancelada.');
+                    p.materiais[p.equip.id] = qtd + 1;
+                    p.equip = { nome: 'Mãos Nuas', atk: 0, def: 0 };
+                }
+                p.trocaClasseGratisUsada = true;
+            } else if (tipo === 'evoluir') {
+                const c = CLASSES[escolha];
+                if (!(c.req_rebirth && (p.rebirth || 0) >= c.req_rebirth && c.base === p.classe)) return responder('Evolução não disponível.');
+            } else return responder('Escolha inválida.');
+            p.classe = escolha;
+            p.skills_aprendidas = [...new Set([...(p.skills_aprendidas || []), ...(CLASS_SKILLS[escolha] || [])])];
+            const stats = calcularStatus(p, climaGlobal || 'ensolarado');
+            p.hp = Math.min(p.hp, stats.maxHp); p.mp = Math.min(p.mp, stats.maxMp);
+            salvarJogadores(playersPath, db);
+            return responder(`✅ ${tipo === 'troca' ? 'Troca grátis concluída' : 'Evolução alcançada'}: ${escolha.toUpperCase()}.`);
+        }
+        if (!classeVisivel(entrada)) {
+            consumirConfirmacao(chave);
+            return responder('Classe inválida ou indisponível. Consulte .classe.');
+        }
+        let tipo;
+        if (!p && classeBasePublica(entrada)) tipo = 'criar';
+        else if (p && entrada !== p.classe && classeBasePublica(entrada) && podeTrocarCedo(p)) tipo = 'troca';
+        else if (p && CLASSES[entrada].req_rebirth && (p.rebirth || 0) >= CLASSES[entrada].req_rebirth &&
+            CLASSES[entrada].base === p.classe && !p.combate?.ativo && !p.dungeon_estado) tipo = 'evoluir';
+        if (!tipo) {
+            consumirConfirmacao(chave);
+            return responder('Escolha indisponível no seu estado atual. Consulte .classe. Uma troca grátis até o nível 5; evoluções após rebirth.');
+        }
+        pedirConfirmacao(chave, { escolha: entrada, tipo, anterior: p?.classe });
+        return responder(`${detalhes(entrada)}\n\n${tipo === 'troca' ? 'Troca grátis única; arma identificada volta à mochila e atributos pessoais são preservados. ' : ''}Confirma? Digite .classe sim (90 s) ou .classe não.`);
     }
 
     // 🏷️ .SETNICK (Mudar Nome)
@@ -133,7 +134,9 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
             return sock.sendMessage(from, { text: "✍️ Use: *.setnick [Novo Nome]*\nEx: .setnick Rei dos Magos" });
         }
 
-        let novoNome = args.join(' ');
+        let novoNome = args.join(' ').trim();
+        if (!normalizarBusca(novoNome)) return sock.sendMessage(from, { text: '❌ Nome inválido.' });
+        if (nomeOcupado(db, novoNome, user)) return sock.sendMessage(from, { text: '❌ Esse apelido já está em uso.' });
         if (novoNome.length > 25) return sock.sendMessage(from, { text: "❌ Nome muito longo! Máximo 25 letras." });
 
         db[user].nome = novoNome;
@@ -172,7 +175,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         });
 
         if (db[user]) {
-            let minhaPosicao = lista.findIndex(p => p.nome === db[user].nome) + 1;
+            let minhaPosicao = lista.findIndex(p => p === db[user]) + 1;
             text += `\n👤 *Sua Posição:* ${minhaPosicao}º Lugar`;
         }
 
@@ -194,11 +197,11 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 return sock.sendMessage(from, { text: `🛡️ *SISTEMA DE GUILDAS*\n\nVocê não tem clã.\n👉 .guilda criar [nome] (Custa ${GUILDA_CONFIG.custoCriacao}g)\n👉 .guilda entrar [nome]\n👉 .guilda lista (Ver todas)` });
             } else {
                 let g = db.guildas[p.guilda];
-                if (!g) { p.guilda = null; return sock.sendMessage(from, { text: "❌ Sua guilda foi deletada." }); }
+                if (!g) { limparMissaoGuilda(p,p.guilda); p.guilda = null; salvarJogadores(playersPath,db); return sock.sendMessage(from, { text: "❌ Sua guilda foi deletada." }); }
                 
                 let capacidadeMax = g.capacidade || 5;
                 let menu = `🛡️ *${g.nome.toUpperCase()}* 🛡️\n`;
-                menu += `👑 Líder: ${g.liderNome}\n`;
+                menu += `👑 Líder: ${db[g.liderId]?.nome || g.liderNome}\n`;
                 menu += `👥 Membros: ${g.membros.length}/${capacidadeMax}\n`;
                 menu += `💰 Cofre: ${g.cofre}g\n`;
                 menu += `📜 Quests Ativas: ${g.quests ? g.quests.length : 0}\n\n`;
@@ -210,8 +213,8 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 menu += `👉 .guilda buffs (Evoluir a Guilda)\n`;
                 
                 if (user === g.liderId || (g.viceLideres && g.viceLideres.includes(user))) {
-                    menu += `\n👮 *MENU DE GESTÃO*\n👉 .guilda nova_quest [mob] [qtd] [xp] [ouro]\n👉 .guilda upar [capacidade/xp/dinheiro]\n`;
-                    if (user === g.liderId) menu += `👉 .guilda sair (Apagar Guilda)`;
+                    menu += `\n👮 *MENU DE GESTÃO*\n👉 .guilda pedidos | aceitar [nome/@menção] | recusar [nome/@menção]\n👉 .guilda expulsar [nome/@menção]\n👉 .guilda nova_quest [mob] [qtd] [xp] [ouro] [nível]\n👉 .guilda upar [capacidade/xp/dinheiro]\n`;
+                    if (user === g.liderId) menu += `👉 .guilda vice [nome/@menção] | tirarvice [nome/@menção] | transferir [nome/@menção]`;
                 }
                 return sock.sendMessage(from, { text: menu });
             }
@@ -220,13 +223,14 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         // 2. CRIAR GUILDA
         if (acao === 'criar') {
             if (p.guilda) return sock.sendMessage(from, { text: "❌ Saia da sua guilda atual primeiro." });
-            let nomeGuilda = args[1];
-            if (!nomeGuilda) return sock.sendMessage(from, { text: "⚠️ Escolha um nome. Ex: .guilda criar Dragões" });
+            let nomeGuilda = args.slice(1).join(' ').trim().replace(/\s+/g,' ');
+            if (!nomeGuilda || nomeGuilda.length > 40 || ['__proto__','constructor','prototype'].includes(nomeGuilda.toLowerCase())) return sock.sendMessage(from, { text: "⚠️ Escolha um nome. Ex: .guilda criar Dragões" });
             
-            if (db.guildas[nomeGuilda]) return sock.sendMessage(from, { text: "❌ Já existe uma guilda com esse nome." });
+            if (Object.keys(db.guildas).some(k => k.normalize('NFC').toLocaleLowerCase('pt-BR') === nomeGuilda.normalize('NFC').toLocaleLowerCase('pt-BR'))) return sock.sendMessage(from, { text: "❌ Já existe uma guilda com esse nome." });
             if (p.moedas < GUILDA_CONFIG.custoCriacao) return sock.sendMessage(from, { text: `❌ Falta Ouro. Custa ${GUILDA_CONFIG.custoCriacao}g.` });
 
             p.moedas -= GUILDA_CONFIG.custoCriacao;
+            removerPedidos(db,user);
             p.guilda = nomeGuilda;
             
             db.guildas[nomeGuilda] = {
@@ -235,6 +239,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 liderNome: p.nome,
                 viceLideres: [],
                 membros: [user],
+                pedidos: [],
                 cofre: 0,
                 quests: [],
                 nivel: 1,
@@ -247,25 +252,56 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
             return sock.sendMessage(from, { text: `🛡️ *GUILDA FUNDADA!* \nBem-vindo à liderança da *${nomeGuilda}*!` });
         }
 
-        // 3. ENTRAR NA GUILDA
+        // 3. PEDIR ENTRADA e gerenciar membros.
         if (acao === 'entrar') {
-            if (p.guilda) return sock.sendMessage(from, { text: "❌ Você já tem guilda." });
-            let nomeAlvo = args[1];
-            let g = db.guildas[nomeAlvo];
-            
-            if (!g) return sock.sendMessage(from, { text: "❌ Guilda não encontrada." });
-            
-            // Corrige se a guilda antiga não tiver os novos atributos
-            let capacidadeMax = g.capacidade || 5;
-            if (g.membros.length >= capacidadeMax) {
-                return sock.sendMessage(from, { text: `❌ Esta guilda está lotada! (Máx: ${capacidadeMax} membros).` });
-            }
-            
-            g.membros.push(user);
-            p.guilda = nomeAlvo;
-            
+            if (p.guilda) return sock.sendMessage(from, { text: '❌ Você já tem guilda.' });
+            const chave = localizarGuilda(db, args.slice(1).join(' '));
+            const g = chave && db.guildas[chave];
+            if (!g) return sock.sendMessage(from, { text: '❌ Guilda não encontrada ou nome ambíguo.' });
+            if (!Array.isArray(g.membros) || g.membros.length >= (g.capacidade || 5)) return sock.sendMessage(from, { text: '❌ Guilda lotada ou indisponível.' });
+            g.pedidos ||= [];
+            if (g.pedidos.includes(user)) return sock.sendMessage(from, { text: '⏳ Pedido de entrada já pendente.' });
+            g.pedidos.push(user);
             salvarJogadores(playersPath, db);
-            return sock.sendMessage(from, { text: `🛡️ Você entrou na guilda *${g.nome}*!` });
+            return sock.sendMessage(from, { text: `🛡️ Pedido enviado à guilda *${g.nome}*. Aguarde aprovação.` });
+        }
+
+        if (['pedidos','aceitar','recusar','expulsar','vice','tirarvice','transferir'].includes(acao)) {
+            const g = p.guilda && db.guildas[p.guilda];
+            if (!g || !Array.isArray(g.membros) || !g.membros.includes(user)) return sock.sendMessage(from, { text: '❌ Você não está em uma guilda.' });
+            const lider = user === g.liderId;
+            const vice = Array.isArray(g.viceLideres) && g.viceLideres.includes(user);
+            if (!lider && !vice) return sock.sendMessage(from, { text: '🚫 Apenas líder ou vice pode gerenciar membros.' });
+            if (['vice','tirarvice','transferir'].includes(acao) && !lider) return sock.sendMessage(from, { text: '🚫 Apenas o líder pode alterar cargos.' });
+            g.pedidos ||= []; g.viceLideres ||= [];
+            if (acao === 'pedidos') {
+                const nomes=g.pedidos.map(id => db[id]?.nome).filter(Boolean);
+                return sock.sendMessage(from, { text: '📋 Pedidos de entrada: ' + (nomes.join(', ') || 'nenhum') });
+            }
+            const universo = ['aceitar','recusar'].includes(acao) ? g.pedidos : g.membros;
+            const alvo=alvoGuilda(db,g,message,args.slice(1).join(' '),universo);
+            if (!alvo || alvo===user) return sock.sendMessage(from, { text: '❌ Alvo não encontrado ou ambíguo. Use nome completo ou menção.' });
+            const outro=db[alvo];
+            if (acao === 'recusar') {
+                g.pedidos=g.pedidos.filter(id=>id!==alvo);
+            } else if (acao === 'aceitar') {
+                if (outro.guilda || g.membros.includes(alvo) || g.membros.length >= (g.capacidade || 5)) return sock.sendMessage(from, { text: '❌ Jogador já pertence a uma guilda ou a guilda está lotada.' });
+                g.membros.push(alvo); outro.guilda=p.guilda; removerPedidos(db,alvo);
+            } else {
+                if (outro.guilda!==p.guilda || alvo===g.liderId) return sock.sendMessage(from, { text: '❌ Alvo inválido para esta ação.' });
+                if (acao === 'expulsar') {
+                    if (!lider && g.viceLideres.includes(alvo)) return sock.sendMessage(from, { text: '🚫 Apenas o líder pode expulsar outro vice.' });
+                    g.membros=g.membros.filter(id=>id!==alvo); g.viceLideres=g.viceLideres.filter(id=>id!==alvo);
+                    limparMissaoGuilda(outro,p.guilda); outro.guilda=null;
+                } else if (acao === 'vice') {
+                    if (!g.viceLideres.includes(alvo)) g.viceLideres.push(alvo);
+                } else if (acao === 'tirarvice') g.viceLideres=g.viceLideres.filter(id=>id!==alvo);
+                else if (acao === 'transferir') {
+                    g.liderId=alvo; g.liderNome=outro.nome; g.viceLideres=g.viceLideres.filter(id=>id!==alvo);
+                }
+            }
+            salvarJogadores(playersPath, db);
+            return sock.sendMessage(from, { text: `✅ Gestão de guilda concluída: ${acao} ${outro.nome || 'membro'}.` });
         }
 
         // 4. DEPOSITAR NO COFRE
@@ -281,6 +317,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais. Seu vínculo foi removido." });
             }
+            if (!Number.isSafeInteger(guilda.cofre || 0) || !Number.isSafeInteger((guilda.cofre || 0) + valor)) return sock.sendMessage(from,{text:'❌ Cofre inválido ou acima do limite seguro.'});
             p.moedas -= valor;
             guilda.cofre = (guilda.cofre || 0) + valor;
             
@@ -294,31 +331,42 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
             return sock.sendMessage(from, { text: `🛡️ *GUILDAS DO SERVIDOR*\n\n🔹 ${lista || "Nenhuma..."}` });
         }
         
-        // 6. SAIR
+        // 6. SAIR: sucessão do líder ou confirmação explícita do último membro.
         if (acao === 'sair') {
-            if (!p.guilda) return sock.sendMessage(from, { text: "❌ Você não está em uma guilda." });
-            let g = db.guildas[p.guilda];
-            if (!g) { p.guilda = null; salvarJogadores(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais. Seu vínculo foi removido." }); }
-
-            // Remove da lista de membros
-            g.membros = g.membros.filter(m => m !== user);
-            p.guilda = null;
-            
-            // Se o líder sair, a guilda acaba
-            if (user === g.liderId) {
-                delete db.guildas[g.nome];
-                
-                // Remove a guilda de todos os ex-membros (limpeza)
-                Object.values(db).forEach(jogador => {
-                    if (jogador.guilda === g.nome) jogador.guilda = null;
-                });
-
-                salvarJogadores(playersPath, db);
-                return sock.sendMessage(from, { text: "🛡️ O Líder saiu. A guilda foi dissolvida." });
+            if (!p.guilda) return sock.sendMessage(from, { text: '❌ Você não está em uma guilda.' });
+            const idGuilda=p.guilda;
+            const g=db.guildas[idGuilda];
+            if (!g) { limparMissaoGuilda(p,idGuilda);p.guilda=null;salvarJogadores(playersPath,db);return sock.sendMessage(from,{text:'Vínculo antigo removido.'}); }
+            if (!Array.isArray(g.membros) || !g.membros.includes(user)) return sock.sendMessage(from,{text:'❌ O vínculo da guilda precisa de revisão.'});
+            const restantes=g.membros.filter(id=>id!==user);
+            if (restantes.length===0) {
+                if(g.liderId!==user) return sock.sendMessage(from,{text:'❌ Liderança inconsistente; peça revisão do dono.'});
+                const chave=`dissolver:${from}:${user}`;
+                const cofre=g.cofre || 0;
+                if (!Number.isSafeInteger(cofre) || cofre<0 || !Number.isSafeInteger(p.moedas+cofre)) return sock.sendMessage(from,{text:'❌ Cofre ou saldo precisa de revisão.'});
+                if (args[1]?.toLowerCase()!=='sim') {
+                    pedirConfirmacao(chave,{idGuilda,cofre});
+                    return sock.sendMessage(from,{text:`Você é o último membro. Dissolver ${g.nome}? O cofre de ${cofre}g será devolvido ao seu personagem. Digite .guilda sair sim (90 s).`});
+                }
+                const confirma=consumirConfirmacao(chave);
+                if (!confirma || confirma.idGuilda!==idGuilda || confirma.cofre!==cofre) return sock.sendMessage(from,{text:'❌ Confirmação ausente ou cofre mudou. Use .guilda sair novamente.'});
+                p.moedas+=cofre;
+                limparMissaoGuilda(p,idGuilda);p.guilda=null;
+                delete db.guildas[idGuilda];
+                salvarJogadores(playersPath,db);
+                return sock.sendMessage(from,{text:`🛡️ Guilda dissolvida; ${cofre}g retornaram ao último membro.`});
             }
-
-            salvarJogadores(playersPath, db);
-            return sock.sendMessage(from, { text: "🛡️ Você saiu da guilda." });
+            let sucessor=null;
+            if (g.liderId===user) {
+                if (restantes.some(id=>!db[id]?.classe || db[id].guilda!==idGuilda)) return sock.sendMessage(from,{text:'❌ Membros inconsistentes; peça revisão antes de sair.'});
+                sucessor=(g.viceLideres || []).find(id=>restantes.includes(id)) || restantes[0];
+                g.liderId=sucessor; g.liderNome=db[sucessor].nome;
+            }
+            g.membros=restantes;
+            g.viceLideres=(g.viceLideres || []).filter(id=>id!==user && id!==sucessor);
+            limparMissaoGuilda(p,idGuilda);p.guilda=null;
+            salvarJogadores(playersPath,db);
+            return sock.sendMessage(from,{text:sucessor ? `🛡️ Você saiu. ${db[sucessor].nome} é o novo líder; a guilda permanece ativa.` : '🛡️ Você saiu da guilda.'});
         }
 
         // 7. CRIAR QUEST (Apenas Líder)
@@ -335,7 +383,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
             let ouroPremio = args[4] === undefined ? NaN : Number(args[4]);
             let nivelReq = args[5] === undefined ? NaN : Number(args[5]);
 
-            if (!mobAlvo || ![qtdAlvo, xpPremio, ouroPremio, nivelReq].every(Number.isSafeInteger) || qtdAlvo <= 0 || xpPremio <= 0 || ouroPremio <= 0 || nivelReq <= 0) {
+            if (!mobAlvo || !Object.hasOwn(MOBS,mobAlvo) || ![qtdAlvo, xpPremio, ouroPremio, nivelReq].every(Number.isSafeInteger) || qtdAlvo <= 0 || xpPremio <= 0 || ouroPremio <= 0 || nivelReq <= 0) {
                 return sock.sendMessage(from, { text: `⚠️ *CRIAR QUEST CUSTOMIZADA*\n\nUse: .guilda nova_quest [mob] [qtd] [xp] [ouro] [nivel]\n\nEx: .guilda nova_quest slime 10 50 100 1` });
             }
 
@@ -350,7 +398,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
 
             if (!g.quests) g.quests = [];
             g.quests.push({
-                id: Date.now(),
+                id: randomUUID(),
                 alvo: mobAlvo,
                 qtd: qtdAlvo,
                 xp: xpPremio,
@@ -390,14 +438,17 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 
                 if (!q) return sock.sendMessage(from, { text: "❌ Quest não existe." });
                 if (p.missao) return sock.sendMessage(from, { text: "⚠️ Você já tem uma missão ativa." });
+                if (!Object.hasOwn(MOBS,q.alvo) || !q.id || ![q.qtd,q.xp,q.ouro,q.nivel].every(n=>Number.isSafeInteger(n)&&n>0) || p.nivel<q.nivel) return sock.sendMessage(from,{text:"❌ Missão inválida ou nível insuficiente."});
                 
                 p.missao = { 
+                    questId: q.id,
                     alvo: q.alvo, 
-                    qtd: q.qtd, 
+                    qtd: q.qtd,
+                    qtdOriginal: q.qtd,
                     premio: q.ouro, 
                     xp: q.xp,
                     isGuilda: true,
-                    guildaNome: g.nome
+                    guildaNome: p.guilda
                 };
                 
                 salvarJogadores(playersPath, db);

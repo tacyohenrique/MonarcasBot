@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
+const CONFIG = require('../src/config');
 const path = require('node:path');
 const axios = require('axios');
 const { respostaDesconhecido, responderErro } = require('../src/engine/respostas');
@@ -11,6 +12,9 @@ const { comandosGerais } = require('../src/comandos/geral');
 const { comandosAventura } = require('../src/comandos/aventura');
 const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
 function fixture(t) {
+    const donor = CONFIG.NUMERO_DONO, lid = CONFIG.LID_DONO;
+    CONFIG.NUMERO_DONO = '1000@s.whatsapp.net'; CONFIG.LID_DONO = '';
+    t.after(()=>{ CONFIG.NUMERO_DONO = donor; CONFIG.LID_DONO = lid; });
     const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'monarcas-mb032-'));
     t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
     const arquivo = path.join(pasta, 'jogadores.json');
@@ -21,7 +25,7 @@ function fixture(t) {
     const sock = { sendMessage: async (destino, corpo) => {
         assert.equal(destino, 'grupo-ficticio'); mensagens.push(corpo); return { key:{ id:'ficticio' } };
     }, profilePictureUrl: async () => { throw Error('sem foto de fixture'); } };
-    const rodar = (fn, comando, args=[], id='a') => fn(sock, 'grupo-ficticio', {message:{}}, db, id, comando, args, 'normal', arquivo);
+    const rodar = (fn, comando, args=[], id='a') => fn(sock, 'grupo-ficticio', {key:{remoteJid:'grupo-ficticio@g.us',participant:CONFIG.NUMERO_DONO},message:{}}, db, id, comando, args, 'normal', arquivo);
     return {db, arquivo, mensagens, sock, rodar};
 }
 

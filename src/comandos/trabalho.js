@@ -1,6 +1,9 @@
 // 📂 src/comandos/trabalho.js
 const { salvarJogadores } = require('../engine/jogadores');
 const { ITENS, POCOES, RECEITAS, CLASSES } = require('../dados/constantes');
+const { ganharXp } = require('../engine/progressao');
+const { buscarItem } = require('../engine/busca');
+const { ESPECIAIS, trocarEquipamento } = require('../engine/equipamentos');
 
 // Configuração de Cooldowns (em milissegundos)
 const COOLDOWN = {
@@ -20,7 +23,8 @@ const NOMES_ERVAS = {
 
 // 🧠 FUNÇÃO NOVA: VERIFICAR PROGRESSO DA QUEST
 function verificarQuest(p, acao, sock, from, db) {
-    if (p.missao && p.missao.alvo === acao && p.missao.qtd > 0) {
+    // Missões de guilda publicam alvos de combate; não pagar missão legada de coleta.
+    if (p.missao && !p.missao.isGuilda && p.missao.alvo === acao && p.missao.qtd > 0) {
         p.missao.qtd--;
         
         // Se zerou, completou!
@@ -45,10 +49,10 @@ function verificarQuest(p, acao, sock, from, db) {
             }
             
             p.moedas += premioGold;
-            p.xp += premioXp;
+            const xp = ganharXp(p, premioXp);
             p.missao = null; // Limpa a missão
             
-            sock.sendMessage(from, { text: `✅ *MISSÃO CUMPRIDA!* ✅\n\n💰 +${premioGold} Ouro\n✨ +${premioXp} XP` });
+            sock.sendMessage(from, { text: `✅ *MISSÃO CUMPRIDA!* ✅\n\n💰 +${premioGold} Ouro\n✨ +${xp.ganho} XP${xp.niveis ? ` (Nvl ${p.nivel})` : ''}` });
         } else {
             // Mostra quanto falta (Feedback visual importante)
             // sock.sendMessage(from, { text: `📉 Quest: Falta ${p.missao.qtd}...` });
@@ -94,7 +98,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         if (p.guilda && db.guildas && db.guildas[p.guilda] && db.guildas[p.guilda].buff_xp) {
             ganhoXp += Math.floor(ganhoXp * (db.guildas[p.guilda].buff_xp / 100));
         }
-        p.xp += ganhoXp;
+        ganharXp(p, ganhoXp);
         p.cd_minerar = Date.now(); 
 
         // CHECK DE QUEST
@@ -121,8 +125,8 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
             return sock.sendMessage(from, { text: lista });
         }
 
-        let item = args[0].toLowerCase();
-        let r = RECEITAS[item];
+        const item = buscarItem(RECEITAS, args.join(' '));
+        const r = item ? RECEITAS[item] : null;
         if (!r) return sock.sendMessage(from, { text: "❌ Receita não encontrada na forja." });
 
         if (r.tipo && r.tipo !== 'chave' && r.tipo !== 'material' && r.tipo !== 'defesa' && r.tipo !== 'hibrido') {
@@ -192,7 +196,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         if (p.guilda && db.guildas && db.guildas[p.guilda] && db.guildas[p.guilda].buff_xp) {
             ganhoXp += Math.floor(ganhoXp * (db.guildas[p.guilda].buff_xp / 100));
         }
-        p.xp += ganhoXp;
+        ganharXp(p, ganhoXp);
         p.cd_lenhar = Date.now();
 
         // CHECK DE QUEST (Importante: O nome da ação deve bater com o 'alvo' no constantes.js)
@@ -211,11 +215,16 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         let sorte = Math.random();
 
         if (sorte < 0.0001) {
-            let armaSecreta = "Tridente de Poseidon (LENDÁRIA)";
-            if (p.classe === 'necromante') armaSecreta = "Foice do Leviatã (LENDÁRIA)";
-            p.equip = { nome: armaSecreta, atk: 500, def: 100, hp: 500 };
+            const id = p.classe === 'necromante' || CLASSES[p.classe]?.base === 'necromante' ? 'foice_leviata' : 'tridente_poseidon';
+            const estoque = p.materiais[id] ?? 0;
+            if (!Number.isSafeInteger(estoque) || estoque < 0 || estoque >= Number.MAX_SAFE_INTEGER) {
+                return sock.sendMessage(from, { text: "❌ Estoque lendário precisa de revisão; nada foi descartado." });
+            }
+            p.materiais[id] = estoque + 1;
+            const troca = trocarEquipamento(p, id);
+            p.cd_pescar = Date.now();
             salvarJogadores(playersPath, db);
-            return sock.sendMessage(from, { text: `🌊😱 *O MAR TREMEU...*\nVocê pescou algo divino: *${armaSecreta}*!` });
+            return sock.sendMessage(from, { text: `🌊😱 *O MAR TREMEU...*\nVocê pescou algo divino: *${ESPECIAIS[id].nome}*!\nCódigo: ${id}${troca.ok && !troca.mesmo ? (troca.antigo ? '\nSua arma anterior voltou à mochila.' : '\nEquipada.') : '\nA nova arma ficou na mochila, sem perder o equipamento atual.'}` });
         }
 
         let item = "", msg = "";
@@ -232,7 +241,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         if (p.guilda && db.guildas && db.guildas[p.guilda] && db.guildas[p.guilda].buff_xp) {
             ganhoXp += Math.floor(ganhoXp * (db.guildas[p.guilda].buff_xp / 100));
         }
-        p.xp += ganhoXp;
+        ganharXp(p, ganhoXp);
         p.cd_pescar = Date.now();
         
         // CHECK DE QUEST
@@ -266,7 +275,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         if (p.guilda && db.guildas && db.guildas[p.guilda] && db.guildas[p.guilda].buff_xp) {
             ganhoXp += Math.floor(ganhoXp * (db.guildas[p.guilda].buff_xp / 100));
         }
-        p.xp += ganhoXp;
+        ganharXp(p, ganhoXp);
         p.cd_coletar = Date.now();
 
         let nomeBonito = NOMES_ERVAS[item] || item;
@@ -293,8 +302,8 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
             return sock.sendMessage(from, { text: menu });
         }
 
-        let idPot = args[0].toLowerCase();
-        let receita = POCOES[idPot];
+        const idPot = buscarItem(POCOES, args.join(' '));
+        const receita = idPot ? POCOES[idPot] : null;
 
         if (!receita || !receita.req) return sock.sendMessage(from, { text: "❌ Poção desconhecida ou não fabricável." });
 
@@ -316,7 +325,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
             if (p.guilda && db.guildas && db.guildas[p.guilda] && db.guildas[p.guilda].buff_xp) {
                 ganhoXp += Math.floor(ganhoXp * (db.guildas[p.guilda].buff_xp / 100));
             }
-            p.xp += ganhoXp;
+            ganharXp(p, ganhoXp);
 
             salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `⚗️ *SUCESSO!* A mistura ferveu...\nVocê criou 1x *${receita.nome}*!` });

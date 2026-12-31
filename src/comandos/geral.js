@@ -1,20 +1,28 @@
 // 📂 src/comandos/geral.js
 const { CLASSES, SPRITES, GIFTS } = require('../dados/constantes');
-const { calcularStatus, gerarPerfilImagem } = require('../engine/sistemas');
+const CONFIG = require('../config');
+const { ehDonoDaMensagem } = require('../engine/dono');
+const { classeVisivel } = require('../engine/classes');
+const { calcularStatus, nomeVisual } = require('../engine/sistemas');
 const { salvarJogadores, diaAtual } = require('../engine/jogadores');
+const { ganharXp, bonusRebirthAcumulado } = require('../engine/progressao');
 const path = require('path');
-const playersPath = path.resolve(__dirname, '../dados/players.json');
+const playersPath = path.resolve(__dirname, '../dados/players.sqlite');
+const { menu: mostrarMenu } = require('../engine/menu');
 
-async function comandosGerais(sock, from, message, db, user, command, args, climaGlobal, arquivo = playersPath) {
+async function comandosGerais(sock, from, message, db, user, command, args, climaGlobal, arquivo = playersPath, donoConfirmado = false) {
+    if (['testeclasse','batalhateste'].includes(command) && !ehDonoDaMensagem(sock,message,CONFIG)) {
+        return sock.sendMessage(from,{text:'🚫 Teste reservado ao dono.'});
+    }
 
     // 🏓 PING
     if (command === 'ping') {
         return await sock.sendMessage(from, { text: "🏓 Pong! O Bot está online e voando!" });
     }
 
-    // 💦 CUM
+    // Alias legado inapropriado: permanece reconhecido sem conteúdo adulto.
     if (command === 'cum' || command === 'gozar') {
-        return await sock.sendMessage(from, { text: "gozei em quem mandou .cum ou .gozar" });
+        return sock.sendMessage(from, { text: 'Esse comando está desativado. Use .menu para ver as opções.' });
     }
 
     // 🤗 ABRAÇAR PITÓ (EVENTO / EASTER EGG)
@@ -43,18 +51,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         }
         db[user].ultimoAbraco = hoje;
         const xpGanha = 100;
-        db[user].xp += xpGanha;
-
-        // Lógica de subir de nível automaticamente
-        let upou = 0;
-        let xpNecessaria = db[user].nivel * 500;
-        while (db[user].xp >= xpNecessaria) {
-            db[user].xp -= xpNecessaria;
-            db[user].nivel += 1;
-            db[user].pontos += 5;
-            upou++;
-            xpNecessaria = db[user].nivel * 500;
-        }
+        const { niveis: upou } = ganharXp(db[user], xpGanha);
 
         salvarJogadores(arquivo, db);
 
@@ -64,91 +61,8 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         return await sock.sendMessage(from, { text: msg });
     }
 
-    // 📜 MENU V8.5 (SEU MENU COMPLETO)
-    if (command === 'menu') {
-        let menu = `⚔️ *MONARCAS BOT* ⚔️\n\n`;
-
-        menu += `🖼️ *FIGURINHAS & MÍDIA*\n`;
-        menu += `├ .fig - Criar figurinha (imagem/vídeo)\n`;
-        menu += `├ .toimg - Figurinha → imagem 🖼️\n`;
-        menu += `├ .tovid - Figurinha → vídeo/GIF 🎬\n`;
-        menu += `├ .blur - Desfocar imagem\n`;
-        menu += `├ .cinza - Preto e branco\n`;
-        menu += `├ .inverter - Inverter cores\n`;
-        menu += `├ .espelhar - Espelhar imagem\n`;
-        menu += `└ .girar [graus] - Girar imagem\n\n`;
-
-        menu += `🎵 *EFEITOS DE ÁUDIO*\n`;
-        menu += `├ .grave - Voz grossa\n`;
-        menu += `├ .agudo - Voz fina\n`;
-        menu += `├ .rapido - Áudio 2x\n`;
-        menu += `├ .lento - Áudio 0.5x\n`;
-        menu += `├ .bass - Bass boost 🔊\n`;
-        menu += `├ .eco - Efeito eco\n`;
-        menu += `├ .reverse - Áudio invertido\n`;
-        menu += `├ .chipmunk - Voz de esquilo 🐿️\n`;
-        menu += `└ .demonio - Voz demoníaca 😈\n\n`;
-
-        menu += `🛠️ *UTILIDADES*\n`;
-        menu += `├ .dado / .d20 - Rolar dado\n`;
-        menu += `├ .sorteio [n] - Sortear número\n`;
-        menu += `├ .moeda - Cara ou coroa 🪙\n`;
-        menu += `└ .escolher [a, b, c] - Escolher opção\n\n`;
-
-        menu += `👹 *EVENTO GLOBAL*\n`;
-        menu += `└ .raid - Atacar World Boss\n\n`;
-
-        menu += `📖 *GUIA & AJUDA*\n`;
-        menu += `└ .ajuda / .help - Central de guias\n\n`;
-
-        menu += `👤 *PERSONAGEM*\n`;
-        menu += `├ .perfil - Status & XP\n`;
-        menu += `├ .skill - Habilidades\n`;
-        menu += `├ .pet - Ver Companheiro\n`;
-        menu += `├ .inv - Mochila\n`;
-        menu += `├ .classe - Classes\n`;
-        menu += `├ .upar [attr] [qtd] - Distribuir pontos\n`;
-        menu += `├ .treinar - Treinar Atributos\n`;
-        menu += `└ .setnick [nome] - Mudar nome\n\n`;
-
-        menu += `🗺️ *AVENTURA & PVE*\n`;
-        menu += `├ .explorar - Batalha (Mundo Aberto)\n`;
-        menu += `├ .dungeon - Masmorras 🏰 \n`;
-        menu += `├ .torre - Torre Infinita 🗼\n`;
-        menu += `├ .quests - Missões & História\n`;
-        menu += `├ .clima - Ver Tempo 🌦️\n`;
-        menu += `├ .viajar - Mudar de Região\n`;
-        menu += `└ .abrir [caixa] - Gacha 📦\n\n`;
-
-        menu += `🛡️ *COMPETIÇÃO & SOCIAL*\n`;
-        menu += `├ .guilda - Clãs & Gestão\n`;
-        menu += `├ .duelar @user - PvP Apostado\n`;
-        menu += `└ .ranking - Top 10 Jogadores\n\n`;
-
-        menu += `⚒️ *TRABALHO & CRAFT*\n`;
-        menu += `├ .minerar | .lenhar | .pescar\n`;
-        menu += `├ .coletar - Pegar Ervas 🌿 \n`;
-        menu += `├ .forjar - Criar Equipamentos\n`;
-        menu += `└ .alquimia - Criar Poções 🧪 \n\n`;
-
-        menu += `💰 *FINANÇAS*\n`;
-        menu += `├ .loja - Comprar Pets 🥚\n`;
-        menu += `├ .vender [item] - Ganhar Ouro\n`;
-        menu += `├ .apostar [valor] - Cassino 🎰\n`;
-        menu += `├ .pix [valor] @user - Transferir 💸\n`;
-        menu += `└ .banco - Guardar Ouro 🏦\n\n`;
-
-        menu += `❤️ *VIDA & CONSUMÍVEIS*\n`;
-        menu += `├ .curar - Restaurar Tudo (10g)\n`;
-        menu += `├ .usar [item] - Beber Poções/Elixires\n`;
-        menu += `└ .gift [codigo] - Resgatar Presente 🎁\n\n`;
-
-        menu += `🔄 .rebirth - Renascer (Ver detalhes)`;
-
-
-        console.log('--- ENVIANDO MENU PARA:', from, 'USER:', user);
-        return await sock.sendMessage(from, { text: menu });
-    }
+    // Menu compacto, catálogo único e alternativa numerada.
+    if (command === 'menu') return mostrarMenu(sock, from, user, args, donoConfirmado);
 
     //// 👤 PERFIL V6 (INTEGRADO COM API VERCEL)
     if (command === 'perfil') {
@@ -196,17 +110,10 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
 
         if (!p.classe || !p.nome) return sock.sendMessage(from, { text: "❌ A ficha deste personagem está incompleta. Use .classe para conferir sua conta." });
         const xpMaximo = p.nivel * 500;
-        const baseURL = "https://monarcas-api-x9yn.vercel.app/api/teste";
+        const baseURL = `${CONFIG.API_BASE_URL}/api/teste`;
 
-        // Remove emojis e caracteres não-ASCII que a API não consegue renderizar
-        const sanitizarNome = (str) => str
-            .replace(/[\u{1F600}-\u{1F6FF}]/gu, '') // emojis comuns
-            .replace(/[\u{2600}-\u{27BF}]/gu, '')   // símbolos/emoticons
-            .replace(/[\u{1F900}-\u{1FAFF}]/gu, '') // emojis extras
-            .replace(/[^\x00-\x7F]/g, '')           // qualquer não-ASCII restante
-            .trim()
-            .toUpperCase()
-            || 'SEM NOME'; // fallback se o nome fosse só emoji
+        // A fonte da API suporta acentos portugueses; só remover símbolos e controles.
+        const sanitizarNome = str => nomeVisual(str).toUpperCase();
 
         const { calcularStatus } = require('../engine/sistemas');
         let statusCalc = calcularStatus(p, null);
@@ -255,7 +162,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         if (!args[0]) return sock.sendMessage(from, { text: "❌ Digite o nome da classe! Exemplo: *.testeclasse guerreiro*" });
 
         const classeTeste = args[0].trim().toLowerCase();
-        if (classeTeste !== 'campones' && !Object.hasOwn(CLASSES, classeTeste)) {
+        if (classeTeste !== 'campones' && !classeVisivel(classeTeste)) {
             return sock.sendMessage(from, { text: "❌ Classe desconhecida. Use .classe para conferir as classes disponíveis." });
         }
 
@@ -277,7 +184,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
             pfp: "https://i.imgur.com/6t05F0x.jpeg" // Usa uma foto genérica pra teste
         });
 
-        const urlPreview = `https://monarcas-api-x9yn.vercel.app/api/teste?${params.toString()}`;
+        const urlPreview = `${CONFIG.API_BASE_URL}/api/teste?${params.toString()}`;
 
         try {
             await sock.sendMessage(from, {
@@ -304,7 +211,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
             maxhpmonstro: "50"         // Vida cheia do monstro
         });
 
-        const urlBatalha = `https://monarcas-api-x9yn.vercel.app/api/batalha?${params.toString()}`;
+        const urlBatalha = `${CONFIG.API_BASE_URL}/api/batalha?${params.toString()}`;
 
         try {
             await sock.sendMessage(from, { image: { url: urlBatalha }, caption: `⚔️ *COMBATE INICIADO!*` });
@@ -361,6 +268,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
             let txt = `📚 *GUIA DE HABILIDADES*\n\n`;
             
             for (const classeKey in CLASSES) {
+                if (!classeVisivel(classeKey)) continue;
                 let dadosClasse = CLASSES[classeKey];
                 // Só mostra classes avançadas se o jogador tiver rebirth suficiente para vê-las
                 if (dadosClasse.req_rebirth > 0 && (p.rebirth || 0) < dadosClasse.req_rebirth) {
@@ -484,7 +392,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         t += `━━━━━━━━━━━━━━━━━━━━\n`;
         t += `*📌 1. PRIMEIROS PASSOS (CONTA E CLASSE)*\n`;
         t += `Para começar, você precisa criar sua conta. Digite *.classe* para ler a descrição de cada classe disponível.\n`;
-        t += `👉 *Como criar:* Digite \`.classe [nome da classe]\` (ex: *.classe mago*).\n`;
+        t += `👉 *Como criar:* Digite \`.classe [nome da classe]\` (ex: *.classe mago*) e confirme com *.classe sim*.\n`;
         t += `👉 *Status:* STR (Força) aumenta dano físico. INT (Inteligência) aumenta dano mágico. VIT (Vitalidade) dá HP. DEX (Destreza) ajuda a não errar golpes.\n\n`;
 
         t += `━━━━━━━━━━━━━━━━━━━━\n`;
@@ -511,7 +419,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         t += `👉 *.clima*: O clima (chuva, sol, neve) dá buffs e nerfs nas classes. Neve fortalece gelo, Sol fortalece fogo, etc.\n`;
         t += `👉 *.dungeon*: Entre em masmorras. Dungeons têm várias salas consecutivas. Ao vencer todas, você ganha Loots valiosos. Digite \`.help dungeons\` para saber mais.\n`;
         t += `👉 *.torre*: A torre aumenta a dificuldade a cada andar. A cada 10 andares você enfrenta um Boss que dropa Chaves de Dungeon com 100% de chance! Digite \`.help torre\` para saber mais.\n`;
-        t += `👉 *.abrir [caixa]*: Abre a caixa que você ganhou do Boss da Dungeon para conseguir equipamentos para a sua classe.\n\n`;
+        t += `👉 *.abrir*: Lista suas caixas. *.abrir [nome ou código]* abre a caixa escolhida para obter equipamento da sua classe.\n\n`;
 
         t += `━━━━━━━━━━━━━━━━━━━━\n`;
         t += `*⚒️ 5. PROFISSÕES (FARM PACÍFICO)*\n`;
@@ -523,16 +431,16 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         t += `━━━━━━━━━━━━━━━━━━━━\n`;
         t += `*💰 6. ECONOMIA E CASSINO*\n`;
         t += `👉 *.inv*: Abre sua mochila e mostra todos os seus materiais e dinheiro.\n`;
-        t += `👉 *.vender [item] [qtd]* ou *.vender tudo*: Ganhe dinheiro limpo vendendo seu farm.\n`;
+        t += `👉 *.vender [item] [qtd|tudo|metade]*: Venda recursos. *.vender tudo* ou *.vender metade* mostra uma prévia; só venda em lote com *confirmar*. *.depositar* e *.sacar* aceitam valor, tudo ou metade.\n`;
         t += `👉 *.banco*: Guarde dinheiro no banco para não perder se morrer ou apostar.\n`;
-        t += `👉 *.loja*: Compre Pets que te dão status bônus.\n`;
+        t += `👉 *.loja*: Compre Pets com status bônus; se já tiver um, a troca exige confirmação e substitui o anterior.\n`;
         t += `👉 *.apostar [valor]*: Jogue na roleta de cassino e tente dobrar seu ouro.\n\n`;
 
         t += `━━━━━━━━━━━━━━━━━━━━\n`;
         t += `*🛡️ 7. SISTEMA DE GUILDAS (MULTIPLAYER)*\n`;
         t += `Junte-se aos seus amigos para ficarem mais fortes.\n`;
         t += `👉 *.guilda criar [nome]*: Funde seu clã (custa 10.000g).\n`;
-        t += `👉 *.guilda entrar [nome]*: Entre no clã de um amigo.\n`;
+        t += `👉 *.guilda entrar [nome]*: Envie pedido de entrada ao clã.\n`;
         t += `👉 *.guilda depositar [valor]*: Ajude a encher o cofre do clã.\n`;
         t += `👉 *.guilda buffs*: (Apenas Líder/Vice) Compre bônus passivos de EXP e OURO que afetam *todos os membros do clã* durante batalhas e coletas! Aumente também o limite de membros usando ouro do cofre com *.guilda upar*.\n\n`;
 
@@ -576,8 +484,9 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         // Apply rewards
         let t = `🎁 *GIFT RESGATADO COM SUCESSO!*\n*${giftData.desc || 'Presente'}*\n\n`;
         if (giftData.xp) {
-            p.xp += giftData.xp;
-            t += `✨ +${giftData.xp} XP\n`;
+            const xp = ganharXp(p, giftData.xp);
+            t += `✨ +${xp.ganho} XP\n`;
+            if (xp.niveis) t += `🎉 Nível ${p.nivel}! (+${xp.niveis * 5} pontos)\n`;
         }
         if (giftData.ouro) {
             p.moedas = (p.moedas || 0) + giftData.ouro;
@@ -593,11 +502,12 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
             t += `🎒 +1 ${giftData.item.replace(/_/g, ' ').toUpperCase()}\n`;
         }
         if (giftData.acao === 'reset_stats') {
-            let ptsGastos = (p.str - 5) + (p.int - 5) + (p.dex - 5) + (p.vit - 5);
+            const base = 5 + bonusRebirthAcumulado(p.rebirth || 0);
+            const ptsGastos = ['str','int','dex','vit'].reduce((total, attr) => total + Math.max(0, (p[attr] || base) - base), 0);
             if (ptsGastos > 0) {
                 p.pontos += ptsGastos;
-                p.str = 5; p.int = 5; p.dex = 5; p.vit = 5;
-                t += `🔄 *RESET DE STATUS!*\nTodos os seus atributos voltaram para 5 e você recuperou ${ptsGastos} pontos livres!\n`;
+                p.str = base; p.int = base; p.dex = base; p.vit = base;
+                t += `🔄 *RESET DE STATUS!*\nAtributos voltaram para ${base} (bônus de renascimento preservado) e você recuperou ${ptsGastos} pontos livres!\n`;
             } else {
                 t += `ℹ️ Você ainda não distribuiu nenhum ponto para resetar.\n`;
             }
@@ -620,13 +530,13 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
 
         let drop = db._VARS_.drops[from];
         p.moedas = (p.moedas || 0) + drop.ouro;
-        p.xp += drop.xp;
+        const xpDrop = ganharXp(p, drop.xp);
 
         // Limpa o drop do grupo
         delete db._VARS_.drops[from];
         salvarJogadores(arquivo, db);
 
-        return sock.sendMessage(from, { text: `🎉 *CAIXA ABERTA!*\n\n👑 *@${user.split('@')[0]}* foi o mais rápido e pegou:\n💰 ${drop.ouro} Ouro\n✨ ${drop.xp} XP`, mentions: [user] });
+        return sock.sendMessage(from, { text: `🎉 *CAIXA ABERTA!*\n\n👑 *@${user.split('@')[0]}* foi o mais rápido e pegou:\n💰 ${drop.ouro} Ouro\n✨ ${xpDrop.ganho} XP${xpDrop.niveis ? `\n🎉 Nível ${p.nivel}!` : ''}`, mentions: [user] });
     }
 
     return false; // Retorna false se não achou comando

@@ -1,6 +1,34 @@
 // 📂 src/comandos/economia.js
 const { lerJogadores, salvarJogadores } = require('../engine/jogadores');
-const { ITENS, POCOES, PETS_DATA, PRECOS } = require('../dados/constantes'); 
+const { ITENS, POCOES, PETS_DATA, PRECOS } = require('../dados/constantes');
+const { buscarItem, buscarItemQuantidade, normalizarBusca, lerQuantidade } = require('../engine/busca');
+const { calcularStatus } = require('../engine/sistemas');
+
+const OVOS = {
+    ovo_comum: { ...PETS_DATA.ovo_comum, aliases: ['comum'] },
+    ovo_raro: { ...PETS_DATA.ovo_raro, aliases: ['raro'] }
+};
+const VENDAVEIS = Object.fromEntries(Object.keys(PRECOS).map(id =>
+    [id, { nome: id.replace(/_/g, ' '), aliases: id === 'peixe_raro' ? ['Peixe Dourado'] : [] }]));
+const CONFIRMACAO_MS = 2 * 60 * 1000;
+const saldoValido = n => Number.isSafeInteger(n) && n >= 0;
+
+function planoVenda(p, modo) {
+    const itens = [];
+    let total = 0;
+    for (const id of Object.keys(PRECOS).sort()) {
+        const estoque = p.materiais?.[id];
+        if (!saldoValido(estoque)) continue;
+        const qtd = modo === 'metade' ? Math.floor(estoque / 2) : estoque;
+        if (!qtd) continue;
+        const valor = qtd * PRECOS[id];
+        if (!saldoValido(valor) || !saldoValido(total + valor)) return null;
+        total += valor;
+        itens.push({ id, qtd, valor });
+    }
+    return { modo, itens, total };
+}
+
 
 async function comandosEconomia(sock, from, message, db, user, command, args, playersPath) {
     let p = db[user];
@@ -27,84 +55,91 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             return sock.sendMessage(from, { text: "❌ Você não pode acessar a loja enquanto está em combate! Termine a luta ou fuja primeiro." });
         }
 
-        let tipo = args[0].toLowerCase();
-        let qtd = args[1] === undefined ? 1 : Number(args[1]);
-        if (!Number.isSafeInteger(qtd) || qtd < 1) return sock.sendMessage(from, { text: "❌ Informe uma quantidade inteira maior que zero." });
-        if (POCOES[tipo]?.custo && qtd > Math.floor(Number.MAX_SAFE_INTEGER / POCOES[tipo].custo)) return sock.sendMessage(from, { text: "❌ Quantidade acima do limite seguro." });
-        
-        // --- COMPRA DE POÇÕES ---
-        if (POCOES[tipo] && POCOES[tipo].custo && !POCOES[tipo].req) {
-            let pocao = POCOES[tipo];
-            let custoTotal = pocao.custo * qtd;
-            
-            if (db[user].moedas < custoTotal) return sock.sendMessage(from, { text: `❌ Você precisa de ${custoTotal} Ouro para comprar ${qtd}x ${pocao.nome}.` });
-            
-            db[user].moedas -= custoTotal;
-            if (!db[user].materiais) db[user].materiais = {};
-            db[user].materiais[tipo] = (db[user].materiais[tipo] || 0) + qtd;
-            
+        const confirmar = normalizarBusca(args.at(-1)) === 'confirmar';
+        const compraArgs = confirmar ? args.slice(0, -1) : args;
+        const { id: tipo, quantidade } = buscarItemQuantidade(POCOES, compraArgs);
+
+        // Compra de poções: o nome completo, código ou acentos são equivalentes.
+        if (tipo && POCOES[tipo].custo && !POCOES[tipo].req && !confirmar) {
+            const qtd = lerQuantidade(quantidade);
+            if (!Number.isSafeInteger(qtd) || qtd < 1) return sock.sendMessage(from, { text: "❌ Informe uma quantidade inteira maior que zero." });
+            const pocao = POCOES[tipo];
+            const custoTotal = pocao.custo * qtd;
+            const estoque = p.materiais?.[tipo] ?? 0;
+            if (!saldoValido(custoTotal) || !saldoValido(estoque) || !saldoValido(estoque + qtd) || !saldoValido(p.moedas)) return sock.sendMessage(from, { text: "❌ Quantidade ou saldo acima do limite seguro." });
+            if (p.moedas < custoTotal) return sock.sendMessage(from, { text: `❌ Você precisa de ${custoTotal} Ouro para comprar ${qtd}x ${pocao.nome}.` });
+
+            p.moedas -= custoTotal;
+            p.materiais ??= {};
+            p.materiais[tipo] = estoque + qtd;
             salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `🎉 Você comprou ${qtd}x *${pocao.nome}* por ${custoTotal}g!\n👉 Guardada na mochila. Use com \`.usar ${tipo}\`.` });
         }
-        
-        // --- COMPRA DE POÇÃO XP (Legado - Redirecionamento) ---
-        if (tipo === 'xp') {
-            return sock.sendMessage(from, { text: `⚠️ Use o comando certo agora: *.loja pocao_xp*` });
+
+        if (normalizarBusca(compraArgs.join(' ')) === 'xp') {
+            return sock.sendMessage(from, { text: "⚠️ Use o comando certo agora: *.loja pocao_xp*" });
         }
 
-        let ovoKey = tipo === 'comum' ? 'ovo_comum' : (tipo === 'raro' ? 'ovo_raro' : null);
-        
+        const ovoKey = buscarItem(OVOS, compraArgs.join(' '));
         if (!ovoKey) return sock.sendMessage(from, { text: "❌ Item inválido. Veja o menu em .loja" });
+        const ovo = OVOS[ovoKey];
+        if (!saldoValido(p.moedas) || p.moedas < ovo.custo) return sock.sendMessage(from, { text: `❌ Você precisa de ${ovo.custo} Ouro.` });
 
-        let ovo = PETS_DATA[ovoKey];
-        if (db[user].moedas < ovo.custo) return sock.sendMessage(from, { text: `❌ Você precisa de ${ovo.custo} Ouro.` });
+        // Um segundo pet substitui o atual somente depois de uma prévia explícita,
+        // vinculada ao ovo e ao pet que será substituído.
+        if (p.pet) {
+            const pendente = p.petCompraPendente;
+            if (!confirmar || !pendente || pendente.ovo !== ovoKey || pendente.pet !== p.pet || !Number.isSafeInteger(pendente.expiraEm) || pendente.expiraEm < Date.now()) {
+                p.petCompraPendente = { ovo: ovoKey, pet: p.pet, expiraEm: Date.now() + CONFIRMACAO_MS };
+                salvarJogadores(playersPath, db);
+                return sock.sendMessage(from, { text: `🐾 Você já tem ${PETS_DATA[p.pet]?.nome || p.pet}. Comprar ${ovo.nome} por ${ovo.custo}g substituirá o pet atual (não será guardado). Nada foi cobrado. Confirme em 2 minutos: *.loja ${ovoKey} confirmar*` });
+            }
+        }
+        delete p.petCompraPendente;
+        p.moedas -= ovo.custo;
 
-        // Compra e Sorteio
-        db[user].moedas -= ovo.custo;
-        
-        // Roleta simples
-        let chaves = Object.keys(ovo.chance);
-        let sorteado = chaves[Math.floor(Math.random() * chaves.length)]; // 50/50 simples pra começar
-        let petNovo = PETS_DATA[sorteado];
-
-        db[user].pet = sorteado; // Equipa o pet
+        // Preserva a distribuição que a loja já praticava.
+        const chaves = Object.keys(ovo.chance);
+        const sorteado = chaves[Math.floor(Math.random() * chaves.length)];
+        const petNovo = PETS_DATA[sorteado];
+        p.pet = sorteado;
+        const status = calcularStatus(p);
+        if (Number.isFinite(p.hp)) p.hp = Math.min(p.hp, status.maxHp);
+        if (Number.isFinite(p.mp)) p.mp = Math.min(p.mp, status.maxMp);
         salvarJogadores(playersPath, db);
-
         return sock.sendMessage(from, { text: `🎉 *PARABÉNS!* O ovo chocou...\n\nVocê ganhou um *${petNovo.nome}*!\n${petNovo.desc}` });
     }
-            
+
     // 🏦 --- BANCO (DEPOSITAR/SACAR) ---
     if (command === 'banco' || command === 'depositar' || command === 'sacar') {
         if (!p) return sock.sendMessage(from, { text: "❌ Crie sua conta com .classe primeiro." });
-        if (!db[user].banco) db[user].banco = 0; // Cria a conta se não existir
+        const banco = p.banco ?? 0;
+        const carteira = p.moedas;
 
-        let acao = command;
-        let valor = args[0] === undefined ? NaN : Number(args[0]);
-
-        // Menu do Banco
-        if (acao === 'banco' || args[0] === undefined) {
-            return sock.sendMessage(from, { text: `🏦 *BANCO CENTRAL*\n\n💰 Carteira: ${db[user].moedas}g\n🔐 Cofre: ${db[user].banco}g\n\n👉 .depositar [valor]\n👉 .sacar [valor]` });
+        if (command === 'banco' || args[0] === undefined) {
+            return sock.sendMessage(from, { text: `🏦 *BANCO CENTRAL*\n\n💰 Carteira: ${carteira}g\n🔐 Cofre: ${banco}g\n\n👉 .depositar [valor|tudo|metade]\n👉 .sacar [valor|tudo|metade]` });
         }
+        if (!saldoValido(carteira) || !saldoValido(banco) || args.length !== 1) return sock.sendMessage(from, { text: "❌ Saldo ou valor inválido." });
 
-        if (!Number.isSafeInteger(valor) || valor <= 0) return sock.sendMessage(from, { text: "❌ Informe um valor inteiro maior que zero." });
+        const origem = command === 'depositar' ? carteira : banco;
+        const destino = command === 'depositar' ? banco : carteira;
+        const valor = lerQuantidade(args[0], origem, true);
+        if (!Number.isSafeInteger(valor) || valor <= 0) return sock.sendMessage(from, { text: "❌ Informe valor inteiro positivo, tudo ou metade." });
+        if (valor > origem) return sock.sendMessage(from, { text: "❌ Saldo insuficiente." });
+        if (!saldoValido(destino + valor)) return sock.sendMessage(from, { text: "❌ Saldo acima do limite seguro." });
 
-        if (acao === 'depositar') {
-            if (db[user].moedas < valor) return sock.sendMessage(from, { text: "❌ Ouro insuficiente na mão." });
-            db[user].moedas -= valor;
-            db[user].banco += valor;
+        if (command === 'depositar') {
+            p.moedas = carteira - valor;
+            p.banco = banco + valor;
             salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `✅ Depositou ${valor}g no cofre.` });
         }
-
-        if (acao === 'sacar') {
-            if (db[user].banco < valor) return sock.sendMessage(from, { text: "❌ Ouro insuficiente no cofre." });
-            db[user].banco -= valor;
-            db[user].moedas += valor;
-            salvarJogadores(playersPath, db);
-            return sock.sendMessage(from, { text: `✅ Sacou ${valor}g para a carteira.` });
-        }
+        p.banco = banco - valor;
+        p.moedas = carteira + valor;
+        salvarJogadores(playersPath, db);
+        return sock.sendMessage(from, { text: `✅ Sacou ${valor}g para a carteira.` });
     }
-            
+
     // 💸 --- PIX V2 (INTELIGENTE) ---
     if (command === 'pix' || command === 'doar') {
         if (!db[user]) return sock.sendMessage(from, { text: "❌ Crie conta primeiro." });
@@ -268,46 +303,50 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
         
     // 💰 --- VENDER ITENS ---
     if (command === 'vender') {
-        if (!args[0]) return sock.sendMessage(from, { text: "💰 Use: .vender [nome_item] [qtd]\nEx: .vender gosma 10\nEx: .vender tudo" });
+        if (!args[0]) return sock.sendMessage(from, { text: "💰 Use: .vender [nome_item] [qtd|tudo|metade]\nEx: .vender adaga quebrada 10\nEx: .vender tudo (prévia, sem vender automaticamente)." });
         if (!p) return sock.sendMessage(from, { text: "❌ Crie sua conta com .classe antes de vender." });
-        
-        let item = args[0].toLowerCase();
-        let qtd = args[1] === undefined ? 1 : Number(args[1]);
-        if (!Number.isSafeInteger(qtd) || qtd < 1) return sock.sendMessage(from, { text: "❌ Informe uma quantidade inteira maior que zero." });
-        let mat = db[user].materiais || {};
 
-        // Vender Tudo (Lixo)
-        if (item === 'tudo') {
-            let lucro = 0;
-            let relatorio = "";
-            for (let i in mat) {
-                if (PRECOS[i]) {
-                    let q = Number.isSafeInteger(mat[i]) && mat[i] > 0 ? mat[i] : 0;
-                    if (!q) continue;
-                    lucro += q * PRECOS[i];
-                    relatorio += `${q}x ${i}, `;
-                    delete mat[i];
-                }
+        const modo = normalizarBusca(args[0]);
+        if ((modo === 'tudo' || modo === 'metade') && (args.length === 1 || args.length === 2 && normalizarBusca(args[1]) === 'confirmar')) {
+            const plano = planoVenda(p, modo);
+            if (!plano || !saldoValido(p.moedas) || !saldoValido(p.moedas + plano.total)) {
+                return sock.sendMessage(from, { text: "❌ Venda acima do limite seguro." });
             }
-            if (lucro === 0) return sock.sendMessage(from, { text: "❌ Nada de valor para vender." });
-            db[user].moedas += lucro;
+            if (plano.total === 0) return sock.sendMessage(from, { text: "❌ Nada de valor para vender." });
+            const anterior = p.vendaPendente;
+            const confirmar = args.length === 2;
+            if (!confirmar || !anterior || anterior.modo !== modo || !Number.isSafeInteger(anterior.expiraEm) || anterior.expiraEm < Date.now() ||
+                anterior.total !== plano.total || JSON.stringify(anterior.itens) !== JSON.stringify(plano.itens)) {
+                p.vendaPendente = { ...plano, expiraEm: Date.now() + CONFIRMACAO_MS };
+                salvarJogadores(playersPath, db);
+                const lista = plano.itens.map(i => `• ${i.qtd}x ${i.id.replace(/_/g, ' ')} = ${i.valor}g`).join('\n');
+                return sock.sendMessage(from, { text: `💰 *PRÉVIA DA VENDA (${modo})*\n${lista}\n\nTotal: ${plano.total}g. Nenhum item vendido. Confirme em 2 minutos: *.vender ${modo} confirmar*` });
+            }
+            for (const { id, qtd } of plano.itens) {
+                p.materiais[id] -= qtd;
+                if (p.materiais[id] === 0) delete p.materiais[id];
+            }
+            p.moedas += plano.total;
+            delete p.vendaPendente;
             salvarJogadores(playersPath, db);
-            return sock.sendMessage(from, { text: `💰 *VENDA TOTAL*\nVocê vendeu: ${relatorio}\nLucro: +${lucro} Ouro` });
+            return sock.sendMessage(from, { text: `💰 *VENDA CONFIRMADA*\n${plano.itens.map(i => `${i.qtd}x ${i.id}`).join(', ')}\nLucro: +${plano.total} Ouro` });
         }
 
-        // Venda Normal
-        if (!PRECOS[item]) return sock.sendMessage(from, { text: "❌ O mercador não compra este item." });
-        if (!mat[item] || mat[item] < qtd) return sock.sendMessage(from, { text: "❌ Você não tem essa quantidade." });
-
-        let valor = PRECOS[item] * qtd;
-        if (!Number.isSafeInteger(valor)) return sock.sendMessage(from, { text: "❌ Quantidade acima do limite seguro." });
+        const { id: item, quantidade } = buscarItemQuantidade(VENDAVEIS, args);
+        if (!item) return sock.sendMessage(from, { text: "❌ O mercador não compra este item." });
+        const mat = p.materiais || {};
+        const estoque = mat[item];
+        const qtd = lerQuantidade(quantidade, estoque, true);
+        if (!Number.isSafeInteger(qtd) || qtd < 1) return sock.sendMessage(from, { text: "❌ Informe quantidade inteira positiva, tudo ou metade." });
+        if (!saldoValido(estoque) || estoque < qtd) return sock.sendMessage(from, { text: "❌ Você não tem essa quantidade." });
+        const valor = PRECOS[item] * qtd;
+        if (!saldoValido(valor) || !saldoValido(p.moedas) || !saldoValido(p.moedas + valor)) return sock.sendMessage(from, { text: "❌ Quantidade acima do limite seguro." });
         mat[item] -= qtd;
-        if (mat[item] <= 0) delete mat[item];
-        
-        db[user].moedas += valor;
+        if (mat[item] === 0) delete mat[item];
+        p.moedas += valor;
+        delete p.vendaPendente;
         salvarJogadores(playersPath, db);
-        await sock.sendMessage(from, { text: `🤝 Vendido ${qtd}x ${item} por ${valor} Ouro.` });
-        return true;
+        return sock.sendMessage(from, { text: `🤝 Vendido ${qtd}x ${item} por ${valor} Ouro.` });
     }
 
     return false; // Retorna false se não for comando de economia

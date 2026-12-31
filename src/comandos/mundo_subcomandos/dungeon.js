@@ -1,5 +1,6 @@
 // 📂 src/comandos/mundo_subcomandos/dungeon.js
 const { salvarJogadores } = require('../../engine/jogadores');
+const { ganharXp } = require('../../engine/progressao');
 const { DUNGEON_DATA, MOBS } = require('../../dados/constantes');
 
 // 🗺️ Pool de mobs por dungeon (sem o boss)
@@ -66,8 +67,8 @@ async function iniciarSala(sock, from, p, db, playersPath, entrada) {
             let goldGanho = 200 + (estado.sala * 50);
             let xpGanho = 100 + (estado.sala * 25);
             p.moedas += goldGanho;
-            p.xp += xpGanho;
-            msgEvento = `🎁 *Você encontrou um Baú Mágico!*\n\n💰 +${goldGanho} Ouro\n✨ +${xpGanho} XP\n\n👉 *O caminho está livre.* Digite *.dungeon* para a próxima sala.`;
+            const xp = ganharXp(p, xpGanho);
+            msgEvento = `🎁 *Você encontrou um Baú Mágico!*\n\n💰 +${goldGanho} Ouro\n✨ +${xp.ganho} XP${xp.niveis ? ` (Nvl ${p.nivel})` : ''}\n\n👉 *O caminho está livre.* Digite *.dungeon* para a próxima sala.`;
         } else if (tipoEvento === 'armadilha') {
             let { calcularStatus } = require('../../engine/sistemas');
             let statusPlayer = calcularStatus(p);
@@ -125,6 +126,7 @@ async function iniciarSala(sock, from, p, db, playersPath, entrada) {
     if (entrada) await sock.sendMessage(from, { text: entrada });
 
     const bossAviso = isBoss ? `\n⚠️ *BOSS FINAL! Fuga impossível.*` : '';
+    const { rotuloLuta } = require('../../engine/sistemas');
 
     try {
         const { renderizarBatalha } = require('../../engine/sistemas');
@@ -132,11 +134,11 @@ async function iniciarSala(sock, from, p, db, playersPath, entrada) {
         if (!buffer) throw new Error("Imagem indisponível");
         await sock.sendMessage(from, {
             image: buffer,
-            caption: `🏰 ${salaLabel}\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp} | ⚔️ ATK: ${baseMob.atk}${bossAviso}\n\n👇 .atacar | .skill | .fugir`
+            caption: `${rotuloLuta(p)}\n🏰 ${salaLabel}\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp} | ⚔️ ATK: ${baseMob.atk}${bossAviso}\n\n👇 .atacar | .skill | .fugir`
         });
     } catch (e) {
         await sock.sendMessage(from, {
-            text: `🏰 ${salaLabel}\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp} | ⚔️ ATK: ${baseMob.atk}${bossAviso}\n\n👇 .atacar | .skill | .fugir`
+            text: `${rotuloLuta(p)}\n🏰 ${salaLabel}\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp} | ⚔️ ATK: ${baseMob.atk}${bossAviso}\n\n👇 .atacar | .skill | .fugir`
         });
     }
     return true;

@@ -5,6 +5,8 @@ auth_info_baileys/
 .env.*
 !.env.example
 /src/dados/players.json
+/src/dados/*.sqlite*
+/src/dados/backups/
 /src/dados/permissoes.json
 /src/database/
 /media/

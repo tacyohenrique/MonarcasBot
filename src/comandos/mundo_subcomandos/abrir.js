@@ -1,29 +1,25 @@
 // 📂 src/comandos/mundo_subcomandos/abrir.js
 const { salvarJogadores } = require('../../engine/jogadores');
 const { LOOT_ITEMS, CLASSES } = require("../../dados/constantes");
+const { buscarItem } = require("../../engine/busca");
 
 async function abrirCaixa(sock, from, message, db, user, args, playersPath) {
     let p = db[user];
     if (!p) return sock.sendMessage(from, { text: "❌ Crie conta." });
 
-    const tipos = ["comum", "incomum", "rara", "raro", "epica", "lendaria", "mitica", "secreta"];
-    let tipoCaixa = args[0]?.toLowerCase();
-
-    if (tipoCaixa === "raro") tipoCaixa = "rara"; // Padroniza para a caixa que está no inventário (caixa_rara)
-
-    if (!tipoCaixa || !tipos.includes(tipoCaixa)) {
-        return sock.sendMessage(from, { text: `📦 *INVENTÁRIO DE CAIXAS*\n\nUse: .abrir [tipo]\nEx: .abrir comum | .abrir lendaria` });
+    const caixas = Object.fromEntries(['comum', 'incomum', 'rara', 'epica', 'lendaria', 'mitica', 'secreta'].map(tipo =>
+        [`caixa_${tipo}`, { nome: `Caixa ${tipo}`, aliases: tipo === 'rara' ? [tipo, 'raro', 'caixa raro'] : [tipo] }]));
+    if (!args.length || !args.join(' ').trim()) {
+        const lista = Object.entries(caixas).filter(([id]) => Number.isSafeInteger(p.materiais?.[id]) && p.materiais[id] > 0)
+            .map(([id, info]) => `${p.materiais[id]}x ${info.nome} — .abrir ${id}`);
+        return sock.sendMessage(from, { text: `📦 *INVENTÁRIO DE CAIXAS*\n\n${lista.length ? lista.join('\n') : 'Nenhuma caixa na mochila.'}\n\nUse .abrir [tipo ou código].` });
     }
-
-    let itemKey = `caixa_${tipoCaixa}`;
-    if (!p.materiais || !p.materiais[itemKey] || p.materiais[itemKey] <= 0) {
+    const itemKey = buscarItem(caixas, args.join(' '));
+    if (!itemKey) return sock.sendMessage(from, { text: "❌ Caixa desconhecida. Use .abrir para listar suas caixas." });
+    const tipoCaixa = itemKey.slice('caixa_'.length);
+    if (!Number.isSafeInteger(p.materiais?.[itemKey]) || p.materiais[itemKey] <= 0) {
         return sock.sendMessage(from, { text: `❌ Você não tem nenhuma *Caixa ${tipoCaixa.toUpperCase()}*!` });
     }
-
-    p.materiais[itemKey]--;
-    if (p.materiais[itemKey] <= 0) delete p.materiais[itemKey];
-
-    if (!LOOT_ITEMS) return sock.sendMessage(from, { text: "⚠️ Sistema de Loot não configurado." });
 
     let classData = CLASSES[p.classe || 'campones'];
     let baseClass = classData ? (classData.base || p.classe) : 'campones';
@@ -40,6 +36,9 @@ async function abrirCaixa(sock, from, message, db, user, args, playersPath) {
         return sock.sendMessage(from, { text: "❌ Não há itens configurados para este tipo de caixa." });
     }
 
+    // Só consome depois de garantir uma recompensa compatível.
+    p.materiais[itemKey]--;
+    if (p.materiais[itemKey] === 0) delete p.materiais[itemKey];
     let dropAleatorio = dropsPossiveis[Math.floor(Math.random() * dropsPossiveis.length)];
     let dropKey = dropAleatorio[0];
     let itemData = dropAleatorio[1];

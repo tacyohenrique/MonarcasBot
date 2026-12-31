@@ -1,5 +1,7 @@
 // 📂 src/comandos/mundo_subcomandos/pvp.js
 const { diaAtual, salvarJogadores } = require('../../engine/jogadores');
+const { ganharXp } = require('../../engine/progressao');
+const { normalizarBusca } = require('../../engine/busca');
 const { calcularStatus, renderizarBatalha } = require('../../engine/sistemas');
 
 // Convites pendentes (em memória — reseta com o bot)
@@ -20,18 +22,13 @@ function jaDuelaramHoje(db,a,b,hoje) {
 
 // Busca jogador por nickname (exato ou parcial)
 function buscarPorNick(db, nick) {
-    const nickLower = nick.toLowerCase();
-    // Busca exata primeiro
-    for (let id in db) {
-        let p = db[id];
-        if (p.nome && p.nome.toLowerCase() === nickLower) return id;
-    }
-    // Busca parcial
-    for (let id in db) {
-        let p = db[id];
-        if (p.nome && p.nome.toLowerCase().includes(nickLower)) return id;
-    }
-    return null;
+    const consulta = normalizarBusca(nick);
+    if (!consulta) return null;
+    const contas = Object.entries(db).filter(([, p]) => p && typeof p.nome === 'string' && p.classe);
+    const exatos = contas.filter(([, p]) => normalizarBusca(p.nome) === consulta);
+    if (exatos.length) return exatos.length === 1 ? exatos[0][0] : null;
+    const parciais = contas.filter(([, p]) => normalizarBusca(p.nome).includes(consulta));
+    return parciais.length === 1 ? parciais[0][0] : null;
 }
 
 // Engine de batalha PvP com cap de stats
@@ -52,18 +49,20 @@ function batalharPvP(p1, p2, nome1, nome2, climaGlobal) {
     let vencedor = null;
 
     while (hp1 > 0 && hp2 > 0 && turno <= 15) {
-        let dano1 = Math.max(1, Math.floor(atk1 * (0.8 + Math.random() * 0.4) - def2 / 2));
-        let crit1 = Math.random() < (s1.crit || 0.1);
+        const esquivou1 = s2.evasao > 0 && Math.random() < s2.evasao;
+        let dano1 = esquivou1 ? 0 : Math.max(1, Math.floor(atk1 * (0.8 + Math.random() * 0.4) - def2 / 2));
+        let crit1 = !esquivou1 && Math.random() < s1.crit;
         if (crit1) dano1 = Math.floor(dano1 * 1.5);
         hp2 -= dano1;
-        log += `⚔️ *${nome1}* causou *${dano1}*${crit1 ? ' 💥' : ''} em ${nome2} (❤️ ${Math.max(0, hp2)})\n`;
+        log += `⚔️ *${nome1}* causou *${dano1}*${esquivou1 ? ' 💨' : ''}${crit1 ? ' 💥' : ''} em ${nome2} (❤️ ${Math.max(0, hp2)})\n`;
         if (hp2 <= 0) { vencedor = 'A'; break; }
 
-        let dano2 = Math.max(1, Math.floor(atk2 * (0.8 + Math.random() * 0.4) - def1 / 2));
-        let crit2 = Math.random() < (s2.crit || 0.1);
+        const esquivou2 = s1.evasao > 0 && Math.random() < s1.evasao;
+        let dano2 = esquivou2 ? 0 : Math.max(1, Math.floor(atk2 * (0.8 + Math.random() * 0.4) - def1 / 2));
+        let crit2 = !esquivou2 && Math.random() < s2.crit;
         if (crit2) dano2 = Math.floor(dano2 * 1.5);
         hp1 -= dano2;
-        log += `⚔️ *${nome2}* causou *${dano2}*${crit2 ? ' 💥' : ''} em ${nome1} (❤️ ${Math.max(0, hp1)})\n`;
+        log += `⚔️ *${nome2}* causou *${dano2}*${esquivou2 ? ' 💨' : ''}${crit2 ? ' 💥' : ''} em ${nome1} (❤️ ${Math.max(0, hp1)})\n`;
         if (hp1 <= 0) { vencedor = 'B'; break; }
 
         turno++;
@@ -126,7 +125,7 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
         const saldo = Math.max(0, perdedorDados.moedas || 0);
         const ouroPremio = Math.min(saldo, Math.max(10, Math.floor(saldo * 0.05)));
 
-        vencedorDados.xp = (vencedorDados.xp || 0) + xpPremio;
+        const xp = ganharXp(vencedorDados, xpPremio);
         vencedorDados.moedas = (vencedorDados.moedas || 0) + ouroPremio;
         perdedorDados.moedas = Math.max(0, (perdedorDados.moedas || 0) - ouroPremio);
 
@@ -135,7 +134,7 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
         let msg = `━━━━━━━━━━━━━━━━\n${resultado.log}━━━━━━━━━━━━━━━━\n\n`;
         msg += `🏆 *VENCEDOR: ${nomeVenc}!*\n`;
         msg += `💀 *${nomePerd}* foi derrotado!\n\n`;
-        msg += `🎁 Prêmio: *+${ouroPremio}g* e *+${xpPremio} XP* para ${nomeVenc}`;
+        msg += `🎁 Prêmio: *+${ouroPremio}g* e *+${xp.ganho} XP* para ${nomeVenc}`;
 
         // Tenta imagem de batalha
         try {
