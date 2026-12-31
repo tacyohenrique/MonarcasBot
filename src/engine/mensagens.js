@@ -55,11 +55,22 @@ function criarFilaMensagens(limite = 128) {
     };
 }
 
-function mensagemComando(message) {
-    const text = message.conversation || message.extendedTextMessage?.text ||
-        message.imageMessage?.caption || message.videoMessage?.caption || extrairSelecaoMenu(message);
-    return typeof text === 'string' && text.startsWith('.');
+function corpoComando(message) {
+    if (message.conversation) return message.conversation;
+    if (message.extendedTextMessage?.text) return message.extendedTextMessage.text;
+    if (message.imageMessage) return message.imageMessage.caption || '';
+    if (message.videoMessage) return message.videoMessage.caption || '';
+    return extrairSelecaoMenu(message);
 }
+
+function interpretarComando(text) {
+    if (typeof text !== 'string' || !text.startsWith('.')) return null;
+    const args = text.slice(1).trim().split(/ +/);
+    const command = args.shift().toLowerCase().replace(/^\./, '');
+    return { command, args };
+}
+
+function mensagemComando(message) { return Boolean(interpretarComando(corpoComando(message))); }
 
 // A mesma fila acompanha o bot entre sockets. IDs iniciados permanecem consumidos
 // mesmo se o processamento falhar após um efeito. Reservas ainda na fila podem
@@ -136,4 +147,4 @@ function criarFluxoMensagens({ fila = criarFilaMensagens(), processar, aoErro = 
     };
 }
 
-module.exports = { desembrulharEfemera, prepararMensagem, criarFilaMensagens, criarFluxoMensagens };
+module.exports = { corpoComando, interpretarComando, desembrulharEfemera, prepararMensagem, criarFilaMensagens, criarFluxoMensagens };

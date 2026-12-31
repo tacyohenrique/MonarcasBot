@@ -56,7 +56,7 @@ if (!GLOBAL_CONFIG || !idsDono(GLOBAL_CONFIG).length) {
 const { CLIMAS } = require('./src/dados/constantes');
 const { respostaDesconhecido, responderErro } = require('./src/engine/respostas');
 const { lerJogadores, salvarJogadores, prepararJogadores, backupDiario } = require('./src/engine/jogadores');
-const { criarFilaMensagens, criarFluxoMensagens } = require('./src/engine/mensagens');
+const { corpoComando, interpretarComando, criarFilaMensagens, criarFluxoMensagens } = require('./src/engine/mensagens');
 const filaMensagens = criarFilaMensagens();
 
 // Comandos Modularizados - RPG
@@ -220,20 +220,16 @@ async function start() {
                 // ======================================================
                 // Detecta o tipo de mensagem
                 const msgContent = msg.message;
-                let body = require('./src/engine/menu').extrairSelecaoMenu(msgContent);
+                const body = corpoComando(msgContent);
                 let msgType = null;
 
                 if (msgContent.conversation) {
-                    body = msgContent.conversation;
                     msgType = 'text';
                 } else if (msgContent.extendedTextMessage?.text) {
-                    body = msgContent.extendedTextMessage.text;
                     msgType = 'text';
                 } else if (msgContent.imageMessage) {
-                    body = msgContent.imageMessage.caption || '';
                     msgType = 'imageMessage';
                 } else if (msgContent.videoMessage) {
-                    body = msgContent.videoMessage.caption || '';
                     msgType = 'videoMessage';
                 } else if (msgContent.audioMessage) {
                     // Áudio não tem caption, mas pode ser respondido com comando
@@ -258,7 +254,8 @@ async function start() {
                 }
 
                 // Verifica se é comando
-                if (!body.startsWith('.')) return;
+                const parsed = interpretarComando(body);
+                if (!parsed) return;
 
                 // Identifica apenas o remetente completo ou a sessão autenticada.
                 const { id: user, dono: isDonoReal } = identificarRemetente(sock, msg, GLOBAL_CONFIG);
@@ -303,8 +300,7 @@ async function start() {
                 }
 
                 // Prepara Comando e Argumentos
-                const args = body.slice(1).trim().split(/ +/);
-                const command = args.shift().toLowerCase().replace(/^\./, '');
+                const { command, args } = parsed;
 
                 // Log de Console
                 logger.debug(`🤖 Comando recebido | Tipo: ${msgType}`);

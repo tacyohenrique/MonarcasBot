@@ -1,4 +1,5 @@
 const { normalizarJid } = require('./dono');
+const { corpoComando, interpretarComando } = require('./mensagens');
 const { lerJogadores, salvarJogadores } = require('./jogadores');
 const { calcularStatus, nomeVisual } = require('./sistemas');
 
@@ -48,18 +49,18 @@ function anulada(ticket, ids, grupo) {
 }
 
 function entradaPrivacidade(sock, msg, user, arquivo) {
-    const conteudo = msg.message;
-    const body = conteudo.conversation || conteudo.extendedTextMessage?.text || conteudo.imageMessage?.caption || conteudo.videoMessage?.caption;
-    if (typeof body !== 'string') return null;
-    if (/^\.perfil(?: |$)/i.test(body.trim())) tickets.set(msg, sequencia);
-    if (!/^\.perfil +revogar$/i.test(body.trim())) return null;
+    const body = corpoComando(msg.message), parsed = interpretarComando(body);
+    if (parsed?.command !== 'perfil') return null;
+    tickets.set(msg, sequencia);
+    if (nomeBusca(parsed.args.join(' ')) !== 'revogar') return null;
     return receberRevogacao(sock, msg.key.remoteJid, user, body, arquivo);
 }
 
 // Exceção estrita antes dos filtros de grupo/manutenção e do limitador de frequência.
 // Não consulta outra ficha, não ativa o bot no grupo e só confirma no privado do autor.
 async function receberRevogacao(sock, from, user, body, arquivo) {
-    if (typeof body !== 'string' || !/^\.perfil +revogar$/i.test(body.trim())) return false;
+    const parsed = interpretarComando(body);
+    if (parsed?.command !== 'perfil' || nomeBusca(parsed.args.join(' ')) !== 'revogar') return false;
     const privado = normalizarJid(user);
     const grupo = from.endsWith('@g.us') ? from : null;
     if (!privado || (!grupo && normalizarJid(from) !== privado)) return true;

@@ -115,20 +115,20 @@ test('rota antecipada aceita só revogação própria e preserva a retirada mesm
 });
 
 test('admissão real: revogação atravessa a fila lotada e vence autorização/consulta anteriores à retirada', async t => {
-    const {criarFluxoMensagens,criarFilaMensagens}=require('../src/engine/mensagens');
+    const {criarFluxoMensagens,criarFilaMensagens,interpretarComando}=require('../src/engine/mensagens');
     const {entradaPrivacidade}=require('../src/engine/perfil-privado');
     const {arquivo,rodar,sock,meta,saidas}=fixture(t);
     const raw=(id,user,conversation)=>({key:{id,remoteJid:G,participant:user},message:{conversation},messageTimestamp:100});
     let liberar,iniciou;const iniciouMeta=new Promise(r=>{iniciou=r;});
     const fila=criarFluxoMensagens({fila:criarFilaMensagens(2),agora:()=>100000,
       antesDaFila:m=>entradaPrivacidade(sock,m,m.key.participant,arquivo),
-      processar:m=>comandosGerais(sock,G,m,lerJogadores(arquivo),m.key.participant,'perfil',m.message.conversation.split(' ').slice(1),null,arquivo)});
+      processar:m=>comandosGerais(sock,G,m,lerJogadores(arquivo),m.key.participant,'perfil',interpretarComando(m.message.conversation).args,null,arquivo)});
     await rodar(B,G,['compartilhar']);saidas.length=0;
     sock.groupMetadata=async id=>{iniciou();await new Promise(r=>{liberar=r;});return {id,participants:meta};};
     fila.abriu();
-    const trabalho=fila.receber({type:'notify',messages:[raw('1',A,'.perfil Bela'),raw('2',B,'.perfil compartilhar')]});
+    const trabalho=fila.receber({type:'notify',messages:[raw('1',A,'.perfil Bela'),raw('2',B,'. perfil compartilhar')]});
     await iniciouMeta;
-    await fila.receber({type:'notify',messages:[raw('3',L,'.perfil revogar')]});
+    await fila.receber({type:'notify',messages:[raw('3',L,'..PERFIL revogar')]});
     assert.equal(lerJogadores(arquivo)._VARS_?.perfisCompartilhados?.[G],undefined);
     sock.groupMetadata=async id=>({id,participants:meta}); liberar();await trabalho;
     assert.equal(lerJogadores(arquivo)._VARS_?.perfisCompartilhados?.[G],undefined);
