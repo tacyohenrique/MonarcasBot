@@ -15,7 +15,7 @@ const comandos=Object.freeze([
  c('inicio','ajuda help','.ajuda [tema]','Guia de regras, habilidades e desafios.'),
  c('inicio','tutorial comecar inicio','.tutorial','Manual de início do RPG.'),
  c('inicio','ping','.ping','Confirma se o bot está disponível.'),
- c('personagem','perfil','.perfil [jogador]','Exibe o perfil e os atributos.'),
+ c('personagem','perfil','.perfil [jogador|compartilhar|revogar]','Ficha privada; compartilhamento opcional de apelido, classe e nível no grupo.'),
  c('personagem','classe','.classe [nome]','Escolhe ou consulta uma classe.'),
  c('personagem','setnick','.setnick nome','Altera o nome do personagem.'),
  c('personagem','upar','.upar str|int|dex|vit quantidade','Distribui os pontos de atributo.'),

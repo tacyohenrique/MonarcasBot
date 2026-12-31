@@ -120,7 +120,8 @@ test('MB-032: dez sugestões, conta ausente, combate e erros', async t => {
     assert.match(mensagens.at(-1), /classe/);
     await executar(comandosAventura, 'skills');
     assert.match(mensagens.at(-1), /combate|batalha/i);
-    await executar(comandosGerais, 'perfil');
+    const idPerfil = '100010@s.whatsapp.net';
+    await comandosGerais(sock, idPerfil, { message:{} }, { [idPerfil]: db.a }, idPerfil, 'perfil', [], 'neutro');
     assert.match(mensagens.at(-1), /HP/i);
     db.a.combate = { ativo: true, inimigo: 'slime', hpInimigo: 1000, maxHpInimigo: 1000, atkInimigo: 1 };
     await executar(comandosAventura, 'atacar');

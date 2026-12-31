@@ -7,6 +7,7 @@
 const GLOBAL_CONFIG = require('./src/config');
 const { version: BOT_VERSION } = require('./package.json');
 const { idsDono, identificarRemetente } = require('./src/engine/dono');
+const { receberRevogacao } = require('./src/engine/perfil-privado');
 
 // 2. TRATAMENTO DE ERROS GLOBAIS (Pra não cair à toa)
 process.on('uncaughtException', e => {
@@ -261,6 +262,7 @@ async function start() {
                 // Identifica apenas o remetente completo ou a sessão autenticada.
                 const { id: user, dono: isDonoReal } = identificarRemetente(sock, msg, GLOBAL_CONFIG);
                 if (!user) return;
+                if (await receberRevogacao(sock, from, user, body, GLOBAL_CONFIG.PLAYERS_DB_PATH)) return;
 
                 // ======================================================
                 // 🛑 SISTEMA DE PERMISSÕES E BLACKLIST
@@ -296,7 +298,7 @@ async function start() {
 
                 // RATE LIMITING
                 if (!checkRateLimit(user)) {
-                    logger.warn(`⏱️ Rate limit atingido para ${user.slice(0, 10)}...`);
+                    logger.warn('⏱️ Rate limit atingido.');
                     return sock.sendMessage(from, { text: "⏱️ Você está enviando comandos muito rápido. Aguarde um pouco." });
                 }
 
@@ -305,7 +307,7 @@ async function start() {
                 const command = args.shift().toLowerCase().replace(/^\./, '');
 
                 // Log de Console
-                logger.debug(`🤖 CMD: ${command} | User: ${user.slice(0, 10)}... | Tipo: ${msgType}`);
+                logger.debug(`🤖 Comando recebido | Tipo: ${msgType}`);
 
                 // Cada comando carrega um snapshot SQLite; a fila serializa o processamento.
                 let db = lerJogadores(GLOBAL_CONFIG.PLAYERS_DB_PATH);

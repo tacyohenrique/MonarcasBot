@@ -41,7 +41,8 @@ Mantenha apenas uma instância ativa por sessão. Se a sessão for substituída 
 - [src/engine/](src/engine/): regras do RPG, cálculo de atributos e combates, persistência e respostas.
 - [src/dados/](src/dados/): constantes do jogo, banco SQLite local e configurações de permissões.
 - **Mídia:** Sharp e FFmpeg processam imagens, vídeos e áudios comuns. O bot ignora mensagens de visualização única e referências a elas.
-- **Renderização externa:** batalhas e dungeons solicitam imagens ao endpoint `GET /api/batalha` da [Monarcas API](https://github.com/tacyohenrique/monarcas-api), hospedada separadamente na Vercel, em [monarcas-api.vercel.app](https://monarcas-api.vercel.app). As requisições incluem o nome e os atributos do personagem. O comando `.perfil` usa o endpoint `GET /api/teste` e inclui também a URL da foto de perfil do WhatsApp (quando disponível; caso contrário, usa uma imagem padrão). Essas informações são enviadas ao serviço externo para gerar a imagem. Use apelidos que não identifiquem pessoas reais, contas e grupos autorizados, e consulte apenas perfis de participantes que autorizaram esse uso. Há respostas textuais quando a renderização falha; o progresso permanece no bot.
+- **Privacidade do perfil:** `.perfil` entrega a ficha completa somente no privado do próprio jogador. O cartão usa um emblema fictício renderizado no bot: nenhuma foto pessoal, nome ou atributo da ficha vai para a API. Para compartilhar somente apelido, classe e nível com participantes atuais de um grupo, use `.perfil compartilhar` nesse grupo. `.perfil revogar` no grupo revoga só ali; no privado, revoga em todos. Dados já recebidos não podem ser recolhidos.
+- **Renderização externa de combate:** batalhas e dungeons ainda enviam o apelido e atributos do personagem a `GET /api/batalha` na [Monarcas API](https://github.com/tacyohenrique/monarcas-api); use apelidos fictícios. Isso não se aplica ao perfil.
 
 ### Dados locais
 

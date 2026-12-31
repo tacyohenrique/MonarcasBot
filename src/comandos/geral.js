@@ -1,9 +1,9 @@
 // 📂 src/comandos/geral.js
-const { CLASSES, SPRITES, GIFTS } = require('../dados/constantes');
+const { CLASSES, GIFTS } = require('../dados/constantes');
 const CONFIG = require('../config');
-const { ehDonoDaMensagem } = require('../engine/dono');
+const { ehDonoDaMensagem, identificarRemetente, normalizarJid } = require('../engine/dono');
 const { classeVisivel } = require('../engine/classes');
-const { calcularStatus, nomeVisual } = require('../engine/sistemas');
+const { perfilPrivado } = require('../engine/perfil-privado');
 const { salvarJogadores, diaAtual } = require('../engine/jogadores');
 const { ganharXp, bonusRebirthAcumulado } = require('../engine/progressao');
 const path = require('path');
@@ -64,97 +64,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
     // Menu compacto, catálogo único e alternativa numerada.
     if (command === 'menu') return mostrarMenu(sock, from, user, args, donoConfirmado);
 
-    //// 👤 PERFIL V6 (INTEGRADO COM API VERCEL)
-    if (command === 'perfil') {
-        let alvoId = user;
-
-        // Verifica se há menção
-        let mencao = message?.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
-        if (mencao) {
-            alvoId = mencao;
-        } else if (args.length > 0) {
-            let busca = args.join(" ").toLowerCase();
-            let encontrado = false;
-            // Busca pelo nome exato
-            for (let jid in db) {
-                if (db[jid] && typeof db[jid] === 'object' && db[jid].nome && db[jid].nome.toLowerCase() === busca) {
-                    alvoId = jid;
-                    encontrado = true;
-                    break;
-                }
-            }
-            // Se não achou exato, busca se contem no nome
-            if (!encontrado) {
-                for (let jid in db) {
-                    if (db[jid] && typeof db[jid] === 'object' && db[jid].nome && db[jid].nome.toLowerCase().includes(busca)) {
-                        alvoId = jid;
-                        encontrado = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (!db[alvoId]) {
-            return sock.sendMessage(from, { text: "❌ O jogador não tem conta. Use .classe para criar uma." });
-        }
-
-        let p = db[alvoId];
-        let pfpUrl;
-
-        try {
-            pfpUrl = await sock.profilePictureUrl(alvoId, 'image');
-        } catch {
-            pfpUrl = "https://i.imgur.com/6t05F0x.jpeg";
-        }
-
-        if (!p.classe || !p.nome) return sock.sendMessage(from, { text: "❌ A ficha deste personagem está incompleta. Use .classe para conferir sua conta." });
-        const xpMaximo = p.nivel * 500;
-        const baseURL = `${CONFIG.API_BASE_URL}/api/teste`;
-
-        // A fonte da API suporta acentos portugueses; só remover símbolos e controles.
-        const sanitizarNome = str => nomeVisual(str).toUpperCase();
-
-        const { calcularStatus } = require('../engine/sistemas');
-        let statusCalc = calcularStatus(p, null);
-
-        const params = new URLSearchParams({
-            nome: sanitizarNome(p.nome),
-            classe: p.classe.toUpperCase(),
-            nivel: p.nivel,
-            xp: p.xp,
-            maxxp: xpMaximo,
-            hp: p.hp,
-            maxhp: statusCalc.maxHp,
-            mp: p.mp,
-            maxmp: statusCalc.maxMp,
-            money: p.moedas,
-            str: p.str,
-            vit: p.vit,
-            dex: p.dex,
-            intel: p.int,
-            pfp: pfpUrl
-        });
-
-        const TITULOS_REBIRTH = {
-            0: "Viajante",
-            1: "Lendário",
-            2: "Semideus",
-            3: "Deus",
-            4: "Deus Supremo",
-            5: "Entidade Cósmica"
-        };
-        let tituloRebirth = TITULOS_REBIRTH[p.rebirth || 0] || "Entidade Cósmica";
-
-        const legenda = `👤 *PERFIL DE ${p.nome.toUpperCase()}*\n🏷️ *Título:* ${tituloRebirth}\n✨ *Pontos p/ Upar:* ${p.pontos || 0}\n_(Use .upar para distribuir)_`;
-        try {
-            await sock.sendMessage(from, { image: { url: `${baseURL}?${params.toString()}` }, caption: legenda });
-        } catch {
-            await sock.sendMessage(from, { text: `${legenda}\nClasse: ${p.classe} | Nível: ${p.nivel} | XP: ${p.xp}/${xpMaximo}\nHP: ${p.hp}/${statusCalc.maxHp} | MP: ${p.mp}/${statusCalc.maxMp}\nOuro: ${p.moedas} | Local: ${p.local || "floresta"} | Guilda: ${p.guilda || "sem guilda"}\nSTR: ${p.str} | VIT: ${p.vit} | DEX: ${p.dex} | INT: ${p.int}\nAtaque: ${statusCalc.atkTotal} | Defesa: ${statusCalc.defTotal}` });
-        }
-        return true;
-    }
-
+    if (command === 'perfil') return perfilPrivado(sock, from, message, db, user, args, arquivo);
 
     //// 🎨 COMANDO DE TESTE VISUAL (PREVIEW)
     if (command === 'testeclasse') {
@@ -222,8 +132,9 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
     }
 
     if (command === 'debug') {
-        // Manda o JSON cru do usuário para o chat
-        await sock.sendMessage(from, { text: JSON.stringify(db[user], null, 4) });
+        const autor = identificarRemetente(sock, message, CONFIG);
+        if (!autor.dono || autor.id !== normalizarJid(user)) return true;
+        await sock.sendMessage(autor.id, { text: db[autor.id] ? 'Diagnóstico: ficha presente.' : 'Diagnóstico: ficha ausente.' });
         return true;
     }
 
@@ -408,7 +319,7 @@ async function comandosGerais(sock, from, message, db, user, command, args, clim
         t += `━━━━━━━━━━━━━━━━━━━━\n`;
         t += `*📊 3. EVOLUÇÃO E ATRIBUTOS*\n`;
         t += `Ao ganhar XP matando monstros e fazendo missões, você sobe de nível.\n`;
-        t += `👉 *.perfil*: Mostra toda a sua ficha técnica (Atributos, Guilda, Local atual).\n`;
+        t += `👉 *.perfil*: Envia sua ficha só no privado. .perfil compartilhar libera apenas apelido, classe e nível neste grupo; .perfil revogar desfaz.\n`;
         t += `👉 *.upar [attr] [qtd]*: A cada nível você ganha 5 pontos. Distribua com, por exemplo, *.upar int 5*.\n`;
         t += `👉 *.treinar*: Use ouro no Mestre de Treino. *.treinar xp* compra experiência, *.treinar ponto* compra pontos de atributo soltos.\n\n`;
 

@@ -41,7 +41,8 @@ Keep only one instance active per session. If the session is replaced (status 44
 - [src/engine/](src/engine/): RPG rules, character stats and combat calculations, persistence and responses.
 - [src/dados/](src/dados/): game constants, local SQLite database and permissions settings.
 - **Media:** Sharp and FFmpeg process regular images, videos and audio. The bot ignores view-once messages and references to them.
-- **External rendering:** battles and dungeons request images from the `GET /api/batalha` endpoint of the separately hosted [Monarcas API](https://github.com/tacyohenrique/monarcas-api) on Vercel, at [monarcas-api.vercel.app](https://monarcas-api.vercel.app). Requests include the character name and attributes. The `.perfil` command uses `GET /api/teste` and also includes the WhatsApp profile-picture URL in the query (when available; otherwise it uses a default image). This information is sent to the external service to generate the image. Use non-identifying nicknames, authorized accounts and groups, and only request profiles of participants who have authorized this use. Text responses are available if rendering fails; game progress remains in the bot.
+- **Profile privacy:** `.perfil` delivers the full sheet only to its owner’s private chat. Its fictional emblem is rendered locally, so no personal image, name or profile stats are sent to the API. In a group, `.perfil compartilhar` lets current members request just your nickname, class and level. `.perfil revogar` there withdraws that grant; use it in a DM to revoke all group grants. Messages already delivered cannot be recalled.
+- **External battle rendering:** battles and dungeons still send the character nickname and attributes to `GET /api/batalha` on the [Monarcas API](https://github.com/tacyohenrique/monarcas-api). Use fictional nicknames. Profile cards do not use this endpoint.
 
 ### Local data
 
