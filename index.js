@@ -7,6 +7,7 @@
 const GLOBAL_CONFIG = require('./src/config');
 const { version: BOT_VERSION } = require('./package.json');
 const { idsDono, identificarRemetente } = require('./src/engine/dono');
+const { entradaPrivacidade } = require('./src/engine/perfil-privado');
 
 // 2. TRATAMENTO DE ERROS GLOBAIS (Pra não cair à toa)
 process.on('uncaughtException', e => {
@@ -55,7 +56,7 @@ if (!GLOBAL_CONFIG || !idsDono(GLOBAL_CONFIG).length) {
 const { CLIMAS } = require('./src/dados/constantes');
 const { respostaDesconhecido, responderErro } = require('./src/engine/respostas');
 const { lerJogadores, salvarJogadores, prepararJogadores, backupDiario } = require('./src/engine/jogadores');
-const { criarFilaMensagens, criarFluxoMensagens } = require('./src/engine/mensagens');
+const { corpoComando, interpretarComando, criarFilaMensagens, criarFluxoMensagens } = require('./src/engine/mensagens');
 const filaMensagens = criarFilaMensagens();
 
 // Comandos Modularizados - RPG
@@ -137,6 +138,7 @@ async function start() {
         const fluxo = criarFluxoMensagens({
             fila: filaMensagens,
             processar: processarMensagem,
+            antesDaFila: msg => entradaPrivacidade(sock, msg, identificarRemetente(sock, msg, GLOBAL_CONFIG).id, GLOBAL_CONFIG.PLAYERS_DB_PATH),
             aoErro: (mensagem, erro) => responderErro(sock, mensagem?.key?.remoteJid, erro)
                 .catch(falha => logger.error(falha.message)),
             aoSobrecarga: (mensagem, quantidade) => {
@@ -218,20 +220,16 @@ async function start() {
                 // ======================================================
                 // Detecta o tipo de mensagem
                 const msgContent = msg.message;
-                let body = require('./src/engine/menu').extrairSelecaoMenu(msgContent);
+                const body = corpoComando(msgContent);
                 let msgType = null;
 
                 if (msgContent.conversation) {
-                    body = msgContent.conversation;
                     msgType = 'text';
                 } else if (msgContent.extendedTextMessage?.text) {
-                    body = msgContent.extendedTextMessage.text;
                     msgType = 'text';
                 } else if (msgContent.imageMessage) {
-                    body = msgContent.imageMessage.caption || '';
                     msgType = 'imageMessage';
                 } else if (msgContent.videoMessage) {
-                    body = msgContent.videoMessage.caption || '';
                     msgType = 'videoMessage';
                 } else if (msgContent.audioMessage) {
                     // Áudio não tem caption, mas pode ser respondido com comando
@@ -256,7 +254,8 @@ async function start() {
                 }
 
                 // Verifica se é comando
-                if (!body.startsWith('.')) return;
+                const parsed = interpretarComando(body);
+                if (!parsed) return;
 
                 // Identifica apenas o remetente completo ou a sessão autenticada.
                 const { id: user, dono: isDonoReal } = identificarRemetente(sock, msg, GLOBAL_CONFIG);
@@ -296,16 +295,15 @@ async function start() {
 
                 // RATE LIMITING
                 if (!checkRateLimit(user)) {
-                    logger.warn(`⏱️ Rate limit atingido para ${user.slice(0, 10)}...`);
+                    logger.warn('⏱️ Rate limit atingido.');
                     return sock.sendMessage(from, { text: "⏱️ Você está enviando comandos muito rápido. Aguarde um pouco." });
                 }
 
                 // Prepara Comando e Argumentos
-                const args = body.slice(1).trim().split(/ +/);
-                const command = args.shift().toLowerCase().replace(/^\./, '');
+                const { command, args } = parsed;
 
                 // Log de Console
-                logger.debug(`🤖 CMD: ${command} | User: ${user.slice(0, 10)}... | Tipo: ${msgType}`);
+                logger.debug(`🤖 Comando recebido | Tipo: ${msgType}`);
 
                 // Cada comando carrega um snapshot SQLite; a fila serializa o processamento.
                 let db = lerJogadores(GLOBAL_CONFIG.PLAYERS_DB_PATH);

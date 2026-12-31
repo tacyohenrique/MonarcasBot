@@ -1,5 +1,4 @@
-const axios = require("axios");
-const { API_BASE_URL } = require("../config");
+const { cenaBatalha } = require('./cena-batalha');
 const { SPRITES, CLASSES, PETS_DATA } = require("../dados/constantes");
 
 // 🧠 FUNÇÃO 0: VERIFICAR INTEGRIDADE
@@ -79,78 +78,30 @@ function calcularStatus(p, climaAtual) {
     return { maxHp, maxMp, atkTotal, defTotal, atributoPrincipal, crit: p.bonusCritico, evasao, dex: p.dex };
 }
 
-// Timeout e validação compartilhados: uma página HTML 200 não é uma imagem de batalha.
-const ASSINATURA_PNG = Buffer.from('89504e470d0a1a0a', 'hex');
-async function baixarImagemBatalha(url, params) {
-    const resposta = await axios.get(url, { params, responseType: 'arraybuffer', timeout: 15000, maxContentLength: 10 * 1024 * 1024 });
-    const imagem = Buffer.from(resposta.data);
-    if (imagem.length <= ASSINATURA_PNG.length || !imagem.subarray(0, ASSINATURA_PNG.length).equals(ASSINATURA_PNG)) throw Error('Resposta da API não é PNG');
-    return imagem;
-}
-
 function nomeVisual(nome) {
     const limpo=String(nome || '').normalize('NFC').replace(/[_\u0000-\u001f\u007f-\u009f]/gu,' ').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu,'').trim();
     return [...limpo].slice(0,80).join('') || 'Sem nome';
 }
 function rotuloLuta(player) { return `⚔️ Luta de *${nomeVisual(player?.nome).replace(/[*_~`]/g,'')}*`; }
 
-// 🎨 FUNÇÃO 2: RENDERIZAR BATALHA (VISUAL NOVO VIA API) 🖼️✨
+// A API só desenha a cena. Indicadores e nomes são compostos localmente.
 async function renderizarBatalha(player, mobName, mobHpAtual, mobHpMax, local, climaAtual) {
     try {
-        let s = calcularStatus(player, climaAtual);
-        // 👇 LINK DA SUA API NA VERCEL
-        const apiUrl = `${API_BASE_URL}/api/batalha`;
-        
-        const emTorre=Boolean(player.combate?.isTorre);
-        const idMob=emTorre?(player.combate.idOriginal||'guardiao_torre'):mobName;
-        const params = {
-            nome: nomeVisual(player.nome),
-            classe: player.classe === 'lorde_ossos' ? 'lordedosossos' : (player.classe || "campones"),
-            monstro: idMob,
-            hp: player.hp,
-            maxhp: s.maxHp,
-            mp: player.mp ?? 0,
-            maxmp: s.maxMp,
-            hpmonstro: mobHpAtual,
-            maxhpmonstro: mobHpMax,
-            local: emTorre ? 'torre' : (local || "floresta"),
-            ...(emTorre?{nomeinimigo:nomeVisual(mobName)}:{})
-        };
-
-        return await baixarImagemBatalha(apiUrl, params);
-
-    } catch (e) {
-        console.error("❌ Erro API Batalha:", e.message);
+        const s = calcularStatus({ ...player }, climaAtual);
+        const torre = Boolean(player.combate?.isTorre);
+        return await cenaBatalha({
+            classe: player.classe, inimigo: torre ? (player.combate.idOriginal || 'guardiao_torre') : mobName,
+            local: torre ? 'torre' : local, nome: nomeVisual(player.nome), nomeInimigo: nomeVisual(mobName),
+            hp: player.hp, maxhp: s.maxHp, mp: player.mp, maxmp: s.maxMp, hpInimigo: mobHpAtual, maxHpInimigo: mobHpMax
+        });
+    } catch {
+        console.error('Cena de batalha indisponível.');
         return null;
     }
 }
 
-// 🎨 FUNÇÃO 3: RENDERIZAR DUNGEON (NOVA FUNÇÃO!) 🏰
-// Usa a mesma API, mas passa o "tipoEvento" como monstro para desenhar Bau/Armadilha
 async function renderizarDungeon(player, tipoEvento, salaNum) {
-    try {
-        let s = calcularStatus(player, "neutro");
-        const apiUrl = `${API_BASE_URL}/api/batalha`;
-        
-        // Mapeamento: se tipoEvento for "bau", a API busca "bau.png" em assets
-        const params = {
-            nome: nomeVisual(player.nome),
-            classe: player.classe || "campones",
-            monstro: tipoEvento, // "bau", "armadilha", "corredor", "entrada"
-            hp: player.hp,
-            maxhp: s.maxHp,
-            mp: player.mp ?? 0,
-            maxmp: s.maxMp,
-            hpmonstro: salaNum, // Hack: Passamos o nº da sala aqui
-            maxhpmonstro: 10,   // Valor dummy
-            local: "dungeon"    // Define o background de dungeon
-        };
-
-        return await baixarImagemBatalha(apiUrl, params);
-    } catch (e) {
-        console.error("❌ Erro API Dungeon:", e.message);
-        return null;
-    }
+    return renderizarBatalha(player, tipoEvento, salaNum, 10, 'dungeon', 'neutro');
 }
 
 // ⚔️ FUNÇÃO 4: ENGINE DE BATALHA (PvP e PvE)

@@ -1,7 +1,8 @@
 // 📂 src/comandos/economia.js
-const { lerJogadores, salvarJogadores } = require('../engine/jogadores');
+const { salvarJogadores } = require('../engine/jogadores');
 const { ITENS, POCOES, PETS_DATA, PRECOS } = require('../dados/constantes');
 const { buscarItem, buscarItemQuantidade, normalizarBusca, lerQuantidade } = require('../engine/busca');
+const { liquidarAposta, concluirAviso } = require('../engine/apostas');
 const { calcularStatus } = require('../engine/sistemas');
 
 const OVOS = {
@@ -12,6 +13,36 @@ const VENDAVEIS = Object.fromEntries(Object.keys(PRECOS).map(id =>
     [id, { nome: id.replace(/_/g, ' '), aliases: id === 'peixe_raro' ? ['Peixe Dourado'] : [] }]));
 const CONFIRMACAO_MS = 2 * 60 * 1000;
 const saldoValido = n => Number.isSafeInteger(n) && n >= 0;
+const avisosApostaEmCurso = new Set();
+
+// Uma entrega atrasada pode terminar no transporte, mas nunca decide nem repete o pagamento.
+async function avisoAposta(sock, from, texto, messageId) {
+    let timer;
+    try {
+        await Promise.race([
+            sock.sendMessage(from, { text: texto }, { messageId }),
+            new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Entrega indisponível')), 8000); })
+        ]);
+        return true;
+    } catch {
+        return false;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function tentarAvisoPendente(sock, playersPath, user, pendente) {
+    const chave = `${playersPath}\0${user}\0${pendente.id}`;
+    if (avisosApostaEmCurso.has(chave)) return false;
+    const atual = require('../engine/jogadores').lerJogadores(playersPath)[user];
+    if (!atual?.apostasLiquidadas?.pendentes?.some(r => r.id === pendente.id)) return false;
+    avisosApostaEmCurso.add(chave);
+    try {
+        const enviado = await avisoAposta(sock, pendente.from, pendente.texto, pendente.id);
+        if (enviado) concluirAviso(playersPath, user, pendente.id);
+        return enviado;
+    } finally { avisosApostaEmCurso.delete(chave); }
+}
 
 function planoVenda(p, modo) {
     const itens = [];
@@ -32,6 +63,13 @@ function planoVenda(p, modo) {
 
 async function comandosEconomia(sock, from, message, db, user, command, args, playersPath) {
     let p = db[user];
+    if (p?.apostasLiquidadas?.pendentes?.length) {
+        for (const pendente of [...p.apostasLiquidadas.pendentes].filter(r => r.from === from)) {
+            await tentarAvisoPendente(sock, playersPath, user, pendente);
+        }
+        p = (require('../engine/jogadores').lerJogadores(playersPath))[user];
+        db[user] = p;
+    }
     
     // 🏪 --- LOJA GERAL E ANIMAIS ---
     if (command === 'loja') {
@@ -190,117 +228,16 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
             return sock.sendMessage(from, { text: menu });
         }
 
-        let jogo = args[0].toLowerCase();
-        if (!p) return sock.sendMessage(from, { text: "❌ Crie sua conta com .classe antes de apostar." });
-        if (!['moeda', 'dados', 'corrida'].includes(jogo)) return sock.sendMessage(from, { text: "❌ Jogo inválido. Escolha moeda, dados ou corrida. Use .apostar para ver as regras." });
-        let valor = args[1] === undefined ? NaN : Number(args[1]);
-
-        // 🚫 VALIDAÇÕES GERAIS
-        if (!Number.isSafeInteger(valor) || valor < 50) return sock.sendMessage(from, { text: "⚠️ Informe uma aposta inteira. A aposta mínima é 50 Ouro." });
-        if (db[user].moedas < valor) return sock.sendMessage(from, { text: `❌ Você só tem ${db[user].moedas}g.` });
-
-        // 🪙 JOGO 1: MOEDA
-        if (jogo === 'moeda') {
-            let escolha = args[2]?.toLowerCase();
-            if (!['cara', 'coroa'].includes(escolha)) return sock.sendMessage(from, { text: "⚠️ Escolha: cara ou coroa." });
-
-            db[user].moedas -= valor; // Tira o dinheiro
-            let resultado = Math.random() < 0.5 ? 'cara' : 'coroa';
-            
-            if (escolha === resultado) {
-                let premio = valor * 2;
-                db[user].moedas += premio;
-                salvarJogadores(playersPath, db);
-                return sock.sendMessage(from, { text: `🪙 Deu *${resultado.toUpperCase()}*! Ganhou ${premio}g! 🎉` });
-            } else {
-                salvarJogadores(playersPath, db);
-                return sock.sendMessage(from, { text: `🪙 Deu *${resultado.toUpperCase()}*... Você perdeu.` });
-            }
+        const resultado = liquidarAposta(from, message, user, args, playersPath);
+        if (resultado.primeiroDado !== undefined) {
+            const enviado = await avisoAposta(sock, from, `🎲 *A SORTE FOI LANÇADA...*\n\n1º Dado: 🟥 *[ ${resultado.primeiroDado} ]*\n\n_O segundo dado está girando no tabuleiro..._ 😰`);
+            if (enviado) await new Promise(r => setTimeout(r, 2500));
         }
-
-        // 🎲 JOGO 2: DADOS COM SUSPENSE (V3.6)
-        if (jogo === 'dados') {
-            let escolha = args[2]?.toLowerCase();
-            if (!['alto', 'baixo'].includes(escolha)) return sock.sendMessage(from, { text: "⚠️ Escolha: alto (8-12) ou baixo (2-6)." });
-
-            // Cobra a aposta antes pra garantir
-            db[user].moedas -= valor;
-            salvarJogadores(playersPath, db);
-
-            // 1. ROLA O PRIMEIRO DADO
-            let d1 = Math.floor(Math.random() * 6) + 1;
-
-            // Uma falha de entrega da animação não pode cobrar a aposta sem liquidá-la.
-            try {
-                await sock.sendMessage(from, { text: `🎲 *A SORTE FOI LANÇADA...*\n\n1º Dado: 🟥 *[ ${d1} ]*\n\n_O segundo dado está girando no tabuleiro..._ 😰` });
-                await new Promise(r => setTimeout(r, 2500));
-            } catch {
-                // Se o primeiro aviso não foi entregue, conclui imediatamente e tenta o resultado final.
-            }
-
-            // Uma aposta pendente só altera seu próprio saldo, usando a versão mais recente do banco.
-            const atual = lerJogadores(playersPath);
-            if (!atual[user]) return sock.sendMessage(from, { text: "Conta indisponível para concluir a aposta." });
-
-            // 3. ROLA O SEGUNDO DADO E CALCULA
-            let d2 = Math.floor(Math.random() * 6) + 1;
-            let soma = d1 + d2;
-            let resultado = "";
-
-            if (soma === 7) resultado = "7 (CASA)";
-            else if (soma < 7) resultado = "baixo";
-            else resultado = "alto";
-
-            // 4. MANDA O RESULTADO FINAL
-            let msg = `🎲 *RESULTADO FINAL*\n\n`;
-            msg += `1º Dado: 🟥 *[ ${d1} ]*\n`;
-            msg += `2º Dado: ⬜ *[ ${d2} ]*\n`;
-            msg += `📊 SOMA: *${soma}*\n\n`;
-
-            if (escolha === resultado) {
-                let premio = valor * 2;
-                atual[user].moedas += premio;
-                msg += `🎉 *VITÓRIA!* Deu ${resultado.toUpperCase()}!\n💰 Você ganhou ${premio}g!`;
-            } else if (soma === 7) {
-                msg += `💸 *7 DA SORTE (DA CASA)*. O Goblin riu da sua cara.`;
-            } else {
-                msg += `❌ Deu ${resultado.toUpperCase()}. Você perdeu tudo.`;
-            }
-            
-            // A perda já foi debitada. Na vitória, persiste o crédito sobre o estado recém-lido.
-            if (escolha === resultado) salvarJogadores(playersPath, atual);
-            return sock.sendMessage(from, { text: msg });
-        }
-
-        // 🏇 JOGO 3: CORRIDA (1 vs 1 vs 1)
-        if (jogo === 'corrida') {
-            let escolha = args[2] === undefined ? NaN : Number(args[2]);
-            if (![1, 2, 3].includes(escolha)) return sock.sendMessage(from, { text: "⚠️ Escolha o corredor: 1, 2 ou 3." });
-            if (!Number.isSafeInteger(valor * 3)) return sock.sendMessage(from, { text: "❌ Aposta acima do limite seguro." });
-
-            db[user].moedas -= valor;
-            
-            // Simulação da Corrida
-            let vencedor = Math.floor(Math.random() * 3) + 1; // 1, 2 ou 3
-            let monstros = ['🐺 Lobo Veloz', '🦎 Lagarto Turbo', '🐇 Coelho Doido']; // Nomes de sabor
-            
-            let msg = `🏇 *A LARGADA FOI DADA!*\n`;
-            msg += `1️⃣ ${monstros[0]}\n2️⃣ ${monstros[1]}\n3️⃣ ${monstros[2]}\n\n`;
-            msg += `💨 E O VENCEDOR É... *CORREDOR ${vencedor}!*\n`;
-
-            if (escolha === vencedor) {
-                let premio = valor * 3;
-                db[user].moedas += premio;
-                msg += `🏆 *JACKPOT!* Você triplicou sua aposta: +${premio}g!`;
-            } else {
-                msg += `💩 Você apostou no ${escolha} e ele comeu poeira.`;
-            }
-
-            salvarJogadores(playersPath, db);
-            return sock.sendMessage(from, { text: msg });
-        }
+        if (resultado.pendente) await tentarAvisoPendente(sock, playersPath, user, resultado.pendente);
+        else if (!resultado.existente) await avisoAposta(sock, from, resultado.texto);
+        return true; // o roteador não deve repetir um efeito após falha de entrega.
     }
-        
+
     // 💰 --- VENDER ITENS ---
     if (command === 'vender') {
         if (!args[0]) return sock.sendMessage(from, { text: "💰 Use: .vender [nome_item] [qtd|tudo|metade]\nEx: .vender adaga quebrada 10\nEx: .vender tudo (prévia, sem vender automaticamente)." });

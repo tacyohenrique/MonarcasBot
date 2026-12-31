@@ -55,11 +55,22 @@ function criarFilaMensagens(limite = 128) {
     };
 }
 
-function mensagemComando(message) {
-    const text = message.conversation || message.extendedTextMessage?.text ||
-        message.imageMessage?.caption || message.videoMessage?.caption || extrairSelecaoMenu(message);
-    return typeof text === 'string' && text.startsWith('.');
+function corpoComando(message) {
+    if (message.conversation) return message.conversation;
+    if (message.extendedTextMessage?.text) return message.extendedTextMessage.text;
+    if (message.imageMessage) return message.imageMessage.caption || '';
+    if (message.videoMessage) return message.videoMessage.caption || '';
+    return extrairSelecaoMenu(message);
 }
+
+function interpretarComando(text) {
+    if (typeof text !== 'string' || !text.startsWith('.')) return null;
+    const args = text.slice(1).trim().split(/ +/);
+    const command = args.shift().toLowerCase().replace(/^\./, '');
+    return { command, args };
+}
+
+function mensagemComando(message) { return Boolean(interpretarComando(corpoComando(message))); }
 
 // A mesma fila acompanha o bot entre sockets. IDs iniciados permanecem consumidos
 // mesmo se o processamento falhar após um efeito. Reservas ainda na fila podem
@@ -67,7 +78,7 @@ function mensagemComando(message) {
 const dedupPorFila = new WeakMap();
 
 function criarFluxoMensagens({ fila = criarFilaMensagens(), processar, aoErro = async () => {},
-    aoSobrecarga = async () => {}, agora = Date.now }) {
+    aoSobrecarga = async () => {}, antesDaFila = () => null, agora = Date.now }) {
     if (!dedupPorFila.has(fila)) dedupPorFila.set(fila, { iniciadas: new Set(), reservas: new Map() });
     const { iniciadas, reservas } = dedupPorFila.get(fila);
     let sessao = null;
@@ -93,6 +104,17 @@ function criarFluxoMensagens({ fila = criarFilaMensagens(), processar, aoErro = 
                 const id = typeof msg.key.id === 'string' && msg.key.id
                     ? JSON.stringify([...remetente, msg.key.id]) : null;
                 if (id && (iniciadas.has(id) || reservas.has(id))) continue;
+                // A única ação fora da fila na aplicação é retirar o consentimento do
+                // próprio autor. O normalizador e a deduplicação ainda valem.
+                const imediato = antesDaFila(msg);
+                if (imediato) {
+                    if (id) {
+                        iniciadas.add(id);
+                        if (iniciadas.size > 2048) iniciadas.delete(iniciadas.values().next().value);
+                    }
+                    trabalhos.push(Promise.resolve(imediato).catch(erro => aoErro(msg, erro)).catch(() => {}));
+                    continue;
+                }
                 const trabalho = fila(async () => {
                     if (sessao !== atual) return;
                     if (id) {
@@ -125,4 +147,4 @@ function criarFluxoMensagens({ fila = criarFilaMensagens(), processar, aoErro = 
     };
 }
 
-module.exports = { desembrulharEfemera, prepararMensagem, criarFilaMensagens, criarFluxoMensagens };
+module.exports = { corpoComando, interpretarComando, desembrulharEfemera, prepararMensagem, criarFilaMensagens, criarFluxoMensagens };

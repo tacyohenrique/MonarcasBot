@@ -41,7 +41,8 @@ Keep only one instance active per session. If the session is replaced (status 44
 - [src/engine/](src/engine/): RPG rules, character stats and combat calculations, persistence and responses.
 - [src/dados/](src/dados/): game constants, local SQLite database and permissions settings.
 - **Media:** Sharp and FFmpeg process regular images, videos and audio. The bot ignores view-once messages and references to them.
-- **External rendering:** battles and dungeons request images from the `GET /api/batalha` endpoint of the separately hosted [Monarcas API](https://github.com/tacyohenrique/monarcas-api) on Vercel, at [monarcas-api.vercel.app](https://monarcas-api.vercel.app). Requests include the character name and attributes. The `.perfil` command uses `GET /api/teste` and also includes the WhatsApp profile-picture URL in the query (when available; otherwise it uses a default image). This information is sent to the external service to generate the image. Use non-identifying nicknames, authorized accounts and groups, and only request profiles of participants who have authorized this use. Text responses are available if rendering fails; game progress remains in the bot.
+- **Profile privacy:** `.perfil` delivers the full sheet only to its owner’s private chat. Its fictional emblem is rendered locally, so no personal image, name or profile stats are sent to the API. In a group, `.perfil compartilhar` lets current members request just your nickname, class and level. `.perfil revogar` there withdraws that grant; use it in a DM to revoke all group grants. If WhatsApp cannot verify the player’s linked identifiers, sharing stays off. Messages already delivered cannot be recalled.
+- **Battle images:** combat, dungeons and tower encounters request generic scenes from the [Monarcas API](https://github.com/tacyohenrique/monarcas-api) using catalog IDs for class, creature and scenery. The bot draws names and HP/MP locally; they never appear in the image URL. Text fallbacks remain available when the API is offline or incompatible.
 
 ### Local data
 
@@ -97,7 +98,7 @@ The commands below use their original spelling in the bot. Begin with `.classe` 
 | World | `.inv`, `.mochila`, `.dungeon`, `.viajar`, `.torre`, `.clima`, `.raid`, `.abrir`, `.quests`, `.pvp`, `.duelo`, `.duelar` | Inventory, regions, quests, dungeons, bosses and player duels. |
 | Economy | `.loja`, `.banco`, `.depositar`, `.sacar`, `.pix`, `.doar`, `.apostar`, `.vender` | Buying, selling, banking, transfers and bets using **virtual** RPG gold, never real money. |
 | Gathering and crafting | `.minerar`, `.forjar`, `.lenhar`, `.pescar`, `.coletar`, `.alquimia` | Collect resources, forge equipment and make potions. |
-| Images and videos | `.fig`, `.toimg`, `.tovid`, `.togif`, `.blur`, `.cinza`, `.inverter`, `.espelhar`, `.girar`, `.quote` | Stickers, conversions, effects and quotes. |
+| Images and videos | `.fig`, `.toimg`, `.tovid`, `.togif`, `.blur`, `.cinza`, `.inverter`, `.espelhar`, `.girar`, `.quote` | Stickers, conversions and effects. To create a quote, reply to a message sent by your account in this chat: the artwork is generated locally, without a photo or name. |
 | Audio | `.grave`, `.agudo`, `.rapido`, `.lento`, `.bass`, `.eco`, `.reverse`, `.chipmunk`, `.demonio` | Effects applied to a replied-to audio message. |
 | Utilities | `.dado`, `.roll`, `.d20`, `.sorteio`, `.moeda`, `.escolher` | Dice rolls, number draws, coin flips and random option selection. |
 | Administration (owner) | `.terremoto`, `.matar`, `.reviver`, `.gm`, `.admin`, `.dar`, `.gold`, `.xp`, `.reiniciar`, `.manutencao`, `.dormir`, `.banir`, `.desbanir`, `.whitelist`, `.blockgroup`, `.unblockgroup` | RPG administration, maintenance and access-control tools. |

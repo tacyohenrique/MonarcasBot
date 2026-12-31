@@ -68,27 +68,24 @@ test('testeclasse rejeita classe inexistente sem solicitar imagem remota', async
     }
 });
 
-test('perfil preserva identificação, nível e barras na queda da API de imagem', async t => {
-    const { rodar, mensagens, sock } = ambiente(t);
-    const original = sock.sendMessage;
-    const tentativas = [];
-    t.mock.method(sock, 'sendMessage', async (destino, corpo) => {
-        if (corpo.image) {
-            tentativas.push(corpo.image.url);
-            throw Error('Imagem indisponível');
-        }
-        return original(destino, corpo);
-    });
-    assert.equal(await rodar(comandosGerais, 'perfil'), true);
-    assert.equal(tentativas.length, 1);
-    const url = new URL(tentativas[0]);
-    assert.equal(url.searchParams.get('classe'), 'GUERREIRO');
-    assert.equal(url.searchParams.get('nivel'), '10');
-    assert.equal(url.searchParams.get('hp'), '50');
-    assert.equal(mensagens.length, 1);
-    assert.match(mensagens[0].text, /Nível: 10/);
-    assert.match(mensagens[0].text, /HP: 50\//);
-    assert.match(mensagens[0].text, /Ouro: 1000/);
+test('perfil preserva ficha no privado quando a entrega da imagem local falha', async t => {
+    const { db, arquivo } = ambiente(t);
+    const id = '100010@s.whatsapp.net', grupo = '100001@g.us';
+    const saidas = [];
+    const sock = { sendMessage: async (destino, corpo) => {
+        assert.equal(destino, id);
+        saidas.push(corpo);
+        if (corpo.image) throw Error('Falha de mídia simulada');
+    } };
+    const p = { [id]: db.jogadorA };
+    assert.equal(await comandosGerais(sock, grupo, {key:{remoteJid:grupo,participant:id}, message:{}},
+        p, id, 'perfil', [], 'neutro', arquivo), true);
+    assert.equal(saidas.length, 2);
+    assert.ok(Buffer.isBuffer(saidas[0].image));
+    assert.equal(saidas[1].text, saidas[0].caption);
+    assert.match(saidas[1].text, /Nível: 10/);
+    assert.match(saidas[1].text, /HP: 50\//);
+    assert.match(saidas[1].text, /Ouro: 1000/);
 });
 
 test('pix fictício conserva ouro e rejeita entradas inválidas sem gravar', async t => {

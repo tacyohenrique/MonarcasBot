@@ -68,9 +68,13 @@ test('MB-032: renderers recusam HTML em HTTP 200, aplicam timeout e preservam PN
     assert.equal(await renderizarDungeon(db.a,'bau',1),null);
     assert.equal(chamadas.length,2);
     assert.ok(chamadas.every(c=>c.timeout>0&&c.timeout<=15000));
-    data=png;
-    assert.deepEqual(await renderizarBatalha(db.a,'slime',35,50,'floresta','normal'),png);
-    assert.deepEqual(await renderizarDungeon(db.a,'bau',1),png);
+    const sharp = require('sharp');
+    data=await sharp({create:{width:600,height:400,channels:4,background:'#123456'}}).png().toBuffer();
+    const batalha=await renderizarBatalha(db.a,'slime',35,50,'floresta','normal');
+    const dungeon=await renderizarDungeon(db.a,'bau',1);
+    for(const render of [batalha,dungeon]){ assert.equal((await sharp(render).metadata()).format,'png');assert.notDeepEqual(render,data); }
+    assert.deepEqual(chamadas[2].params,{arte:'1',classe:'guerreiro',monstro:'slime',local:'floresta'});
+    assert.deepEqual(chamadas[3].params,{arte:'1',classe:'guerreiro',monstro:'bau',local:'dungeon'});
 });
 
 test('MB-032: falha de envio de imagem mantém combate persistido e mostra ações/HP', async t => {

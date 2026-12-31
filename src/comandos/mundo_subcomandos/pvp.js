@@ -2,10 +2,12 @@
 const { diaAtual, salvarJogadores } = require('../../engine/jogadores');
 const { ganharXp } = require('../../engine/progressao');
 const { normalizarBusca } = require('../../engine/busca');
+const { membrosPvP, linhaMembro } = require('../../engine/membros-pvp');
+const { normalizarJid } = require('../../engine/dono');
 const { calcularStatus, renderizarBatalha } = require('../../engine/sistemas');
 
 // Convites pendentes (em memória — reseta com o bot)
-const convitesPendentes = new Map(); // desafiadoId -> { desafianteId, timestamp }
+const convitesPendentes = new Map(); // [chat, desafiado] -> { desafianteId, timestamp }
 const CONVITE_EXPIRACAO = 2 * 60 * 1000; // 2 minutos
 const PVP_ATK_CAP = 500; // Cap de ATK no PvP (evita abuso de god mode)
 const PVP_DEF_CAP = 300; // Cap de DEF no PvP
@@ -73,6 +75,8 @@ function batalharPvP(p1, p2, nome1, nome2, climaGlobal) {
 }
 
 async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath) {
+    if (!from.endsWith('@g.us')) return sock.sendMessage(from, { text: '❌ Os convites PvP só funcionam em grupos.' });
+    user = normalizarJid(user);
     const p = db[user];
     if (!p) return sock.sendMessage(from, { text: '❌ Crie sua conta com .classe primeiro.' });
 
@@ -81,30 +85,39 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
     }
 
     const acao = args[0]?.toLowerCase();
+    const chaveConvite = alvo => JSON.stringify([from, alvo]);
+    const minhaChave = chaveConvite(user);
 
     // ─────────────────────────────
     // ✅ ACEITAR CONVITE
     // ─────────────────────────────
     if (acao === 'aceitar') {
-        const convite = convitesPendentes.get(user);
+        const convite = convitesPendentes.get(minhaChave);
         if (!convite) return sock.sendMessage(from, { text: '❌ Você não tem convite de duelo pendente.' });
 
-        if (Date.now() - convite.timestamp > CONVITE_EXPIRACAO) {
-            convitesPendentes.delete(user);
+        if (Date.now() - convite.timestamp >= CONVITE_EXPIRACAO) {
+            convitesPendentes.delete(minhaChave);
             return sock.sendMessage(from, { text: '⌛ O convite expirou! Peça para desafiar novamente.' });
         }
 
+        const membros = await membrosPvP(sock, from);
+        const origem = linhaMembro(membros, convite.desafianteId);
+        const destino = linhaMembro(membros, user);
+        // Outra resposta pode ter removido o convite durante a consulta dos membros.
+        if (!origem || !destino || origem === destino || Date.now() - convite.timestamp >= CONVITE_EXPIRACAO || convitesPendentes.get(minhaChave) !== convite) {
+            return sock.sendMessage(from, { text: '❌ Convite indisponível neste grupo.' });
+        }
         const desafiante = db[convite.desafianteId];
         if (!desafiante) {
-            convitesPendentes.delete(user);
+            convitesPendentes.delete(minhaChave);
             return sock.sendMessage(from, { text: '❌ O desafiante não tem mais conta.' });
         }
         if (desafiante.combate?.ativo) {
-            convitesPendentes.delete(user);
+            convitesPendentes.delete(minhaChave);
             return sock.sendMessage(from, { text: '❌ O desafiante entrou em combate. Duelo cancelado.' });
         }
 
-        convitesPendentes.delete(user);
+        convitesPendentes.delete(minhaChave);
 
         const hoje = diaAtual();
         if (jaDuelaramHoje(db,user,convite.desafianteId,hoje)) {
@@ -157,10 +170,20 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
     // 🚫 RECUSAR CONVITE
     // ─────────────────────────────
     if (acao === 'recusar') {
-        if (!convitesPendentes.has(user)) return sock.sendMessage(from, { text: '❌ Nenhum convite pendente.' });
-        const convite = convitesPendentes.get(user);
+        if (!convitesPendentes.has(minhaChave)) return sock.sendMessage(from, { text: '❌ Nenhum convite pendente.' });
+        const convite = convitesPendentes.get(minhaChave);
+        if (Date.now() - convite.timestamp >= CONVITE_EXPIRACAO) {
+            convitesPendentes.delete(minhaChave);
+            return sock.sendMessage(from, { text: '⌛ O convite expirou.' });
+        }
+        const membros = await membrosPvP(sock, from);
+        const origem = linhaMembro(membros, convite.desafianteId);
+        const destino = linhaMembro(membros, user);
+        if (!origem || !destino || origem === destino || Date.now() - convite.timestamp >= CONVITE_EXPIRACAO || convitesPendentes.get(minhaChave) !== convite) {
+            return sock.sendMessage(from, { text: '❌ Convite indisponível neste grupo.' });
+        }
+        convitesPendentes.delete(minhaChave);
         const desafiante = db[convite.desafianteId];
-        convitesPendentes.delete(user);
         await sock.sendMessage(from, {
             text: `🚫 *${p.nome}* recusou o duelo${desafiante ? ` de *${desafiante.nome}*` : ''}.`
         });
@@ -171,21 +194,29 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
     // 📨 ENVIAR CONVITE
     // ─────────────────────────────
     // Tenta resolver o alvo por: @menção → número → nickname
-    const mencao = message.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
-    let alvoId = mencao;
-
-    if (!alvoId && args[0]) {
-        const numArg = args[0].replace(/\D/g, '');
-        if (numArg.length > 7) {
-            // É um número de telefone
-            alvoId = db[`${numArg}@s.whatsapp.net`] ? `${numArg}@s.whatsapp.net`
-                   : db[`${numArg}@lid`]            ? `${numArg}@lid`
-                   : null;
+    const mencoes = message.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+    const membros = await membrosPvP(sock, from);
+    const origem = linhaMembro(membros, user);
+    if (!origem) return sock.sendMessage(from, { text: '❌ Jogador indisponível neste grupo.' });
+    const contasDoGrupo = Object.fromEntries(Object.entries(db).filter(([id]) => Boolean(linhaMembro(membros,id))));
+    let alvoId = mencoes.length === 1 ? normalizarJid(mencoes[0]) : null;
+    if (!mencoes.length && args[0]) {
+        const consulta = args.join(' ').trim();
+        if (/^\+?[0-9]{8,15}$/.test(consulta)) {
+            // Um número de telefone identifica somente um JID explícito ou
+            // a conta de um alias confiavelmente associado pela metadata.
+            alvoId = consulta.replace(/^\+/,'') + '@s.whatsapp.net';
         } else {
-            // Trata como nickname (pode ter espaços: .pvp Rei dos Magos)
-            alvoId = buscarPorNick(db, args.join(' '));
+            alvoId = buscarPorNick(contasDoGrupo, consulta);
         }
     }
+    const alvoMembro = linhaMembro(membros, alvoId);
+    if (alvoMembro) {
+        const contas = alvoMembro.filter(id => Object.hasOwn(contasDoGrupo,id));
+        alvoId = contas.length === 1 ? contas[0] : null;
+    } else alvoId = null;
+    if (alvoMembro && alvoMembro === origem) return sock.sendMessage(from, { text: '❌ Você não pode duelar consigo mesmo.' });
+    if (!alvoId && (mencoes.length || args.length)) return sock.sendMessage(from, { text: '❌ Jogador indisponível neste grupo.' });
 
     if (!alvoId) {
         return sock.sendMessage(from, {
@@ -211,14 +242,16 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
     }
 
     // Verifica se já tem convite pendente para esse alvo
-    if (convitesPendentes.has(alvoId)) {
-        const conviteExistente = convitesPendentes.get(alvoId);
-        if (Date.now() - conviteExistente.timestamp < CONVITE_EXPIRACAO) {
-            return sock.sendMessage(from, { text: `⏳ *${alvoDados.nome}* já tem um convite de duelo pendente.` });
-        }
+    const agora = Date.now();
+    for (const [chave, pendente] of convitesPendentes) {
+        if (agora - pendente.timestamp >= CONVITE_EXPIRACAO) convitesPendentes.delete(chave);
+    }
+    const destino = chaveConvite(alvoId);
+    if (convitesPendentes.has(destino)) {
+        return sock.sendMessage(from, { text: `⏳ *${alvoDados.nome}* já tem um convite de duelo pendente.` });
     }
 
-    convitesPendentes.set(alvoId, { desafianteId: user, timestamp: Date.now() });
+    convitesPendentes.set(destino, { desafianteId: user, timestamp: agora });
 
     return sock.sendMessage(from, {
         text: `⚔️ *DESAFIO DE DUELO!*\n\n` +
