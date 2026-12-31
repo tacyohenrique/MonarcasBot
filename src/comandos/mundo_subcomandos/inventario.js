@@ -1,7 +1,8 @@
 // 📂 src/comandos/mundo_subcomandos/inventario.js
 const fs = require("fs-extra");
 
-const { POCOES, RECEITAS, LOOT_ITEMS } = require("../../dados/constantes");
+const { POCOES } = require("../../dados/constantes");
+const { EQUIPAMENTOS } = require("../../engine/equipamentos");
 
 async function inventario(sock, from, message, db, user) {
     let p = db[user];
@@ -38,18 +39,9 @@ async function inventario(sock, from, message, db, user) {
         let nomeLimpo = k.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
         let str = `▪️ ${v}x ${nomeLimpo} (${k})`;
 
-        let isEquip = false;
-        let equipData = null;
+        const equipData = Object.hasOwn(EQUIPAMENTOS, k) ? EQUIPAMENTOS[k] : null;
 
-        if (RECEITAS && RECEITAS[k] && RECEITAS[k].atk !== undefined) {
-            isEquip = true;
-            equipData = RECEITAS[k];
-        } else if (LOOT_ITEMS && LOOT_ITEMS[k] && LOOT_ITEMS[k].atk !== undefined) {
-            isEquip = true;
-            equipData = LOOT_ITEMS[k];
-        }
-
-        if (isEquip) {
+        if (equipData) {
             let stats = [];
             if (equipData.atk) stats.push(`ATK:${equipData.atk}`);
             if (equipData.def) stats.push(`DEF:${equipData.def}`);

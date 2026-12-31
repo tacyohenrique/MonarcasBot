@@ -1,6 +1,7 @@
 // 📂 src/comandos/mundo_subcomandos/torre.js
 const { salvarJogadores } = require('../../engine/jogadores');
 const { MOBS } = require("../../dados/constantes");
+const { renderizarBatalha, rotuloLuta } = require("../../engine/sistemas");
 
 async function torre(sock, from, message, db, user, playersPath) {
     let p = db[user];
@@ -60,7 +61,15 @@ async function torre(sock, from, message, db, user, playersPath) {
         isTorre: true
     };
     salvarJogadores(playersPath, db);
-    return sock.sendMessage(from, { text: `🗼 *ENTRANDO NA TORRE...*\n\nAndar Atual: *${andar}*\nInimigo: *${nomeMob}*\nHP: ${mobHp} | ATK: ${mobAtk}\n\nPrepare-se! Use .atacar` });
+    const legenda = `${rotuloLuta(p)}\n🗼 *ENTRANDO NA TORRE...*\n\nAndar Atual: *${andar}*\nInimigo: *${nomeMob}*\nHP: ${mobHp} | ATK: ${mobAtk}\n\nPrepare-se! Use .atacar`;
+    try {
+        const imagem = await renderizarBatalha(p, nomeMob, mobHp, mobHp, 'torre', 'neutro');
+        if (!imagem) throw Error('Imagem indisponível');
+        await sock.sendMessage(from, { image: imagem, caption: legenda });
+    } catch {
+        await sock.sendMessage(from, { text: `${legenda}\n_(Imagem indisponível)_` });
+    }
+    return true;
 }
 
 module.exports = { torre };

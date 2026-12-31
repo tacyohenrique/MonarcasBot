@@ -1,10 +1,12 @@
 // ==========================================
-// 👑 MONARCAS RPG - ARQUIVO PRINCIPAL (V5.2)
+// 👑 MONARCAS RPG - ARQUIVO PRINCIPAL
 // ==========================================
 // Refatorado com suporte a .env, segurança e logging estruturado
 
 // 1. CARREGAMENTO DE VARIÁVEIS DE AMBIENTE & CONFIG
 const GLOBAL_CONFIG = require('./src/config');
+const { version: BOT_VERSION } = require('./package.json');
+const { idsDono, identificarRemetente } = require('./src/engine/dono');
 
 // 2. TRATAMENTO DE ERROS GLOBAIS (Pra não cair à toa)
 process.on('uncaughtException', e => {
@@ -44,15 +46,15 @@ const logger = {
     }
 };
 
-if (!GLOBAL_CONFIG || !GLOBAL_CONFIG.NUMERO_DONO) {
-    logger.error("❌ ERRO CRÍTICO: Configure NUMERO_DONO no .env.");
+if (!GLOBAL_CONFIG || !idsDono(GLOBAL_CONFIG).length) {
+    logger.error("❌ ERRO CRÍTICO: Configure NUMERO_DONO (JID completo) e, se verificado, LID_DONO no .env.");
     process.exit(1);
 }
 
 // 7. IMPORTAÇÃO DOS MÓDULOS LOCAIS
 const { CLIMAS } = require('./src/dados/constantes');
 const { respostaDesconhecido, responderErro } = require('./src/engine/respostas');
-const { salvarJogadores } = require('./src/engine/jogadores');
+const { lerJogadores, salvarJogadores, prepararJogadores, backupDiario } = require('./src/engine/jogadores');
 const { criarFilaMensagens, criarFluxoMensagens } = require('./src/engine/mensagens');
 const filaMensagens = criarFilaMensagens();
 
@@ -68,6 +70,7 @@ const { comandosMundo }      = require('./src/comandos/mundo');
 
 // Comandos Modularizados - MULTIMÍDIA & UTILIDADES
 const { comandosMidia }      = require('./src/comandos/midia');
+const { comandosMediaRecuperada } = require('./src/comandos/media-recuperada');
 const { comandosAudio }      = require('./src/comandos/audio');
 const { comandosUtilidades } = require('./src/comandos/utilidades');
 
@@ -115,7 +118,7 @@ let isStarting = false;
 async function start() {
     if (isStarting) return;
     isStarting = true;
-    logger.bot("🟡 Iniciando Monarcas RPG V5.2...");
+    logger.bot(`🟡 Iniciando Monarcas RPG V${BOT_VERSION}...`);
     
     try {
         const { state, saveCreds } = await useMultiFileAuthState('auth_info');
@@ -127,7 +130,7 @@ async function start() {
             logger: P({ level: 'silent' }),
             printQRInTerminal: false,
             auth: state,
-            browser: ["Monarcas RPG", "Termux", "5.2"]
+            browser: ["Monarcas RPG", "Termux", BOT_VERSION]
         });
 
         sock.ev.on('creds.update', saveCreds);
@@ -141,9 +144,8 @@ async function start() {
                 // Não responder a quem já seria bloqueado pelo modo manutenção.
                 const caminho = path.join(__dirname, 'src', 'dados', 'permissoes.json');
                 const permissoes = fs.existsSync(caminho) ? fs.readJsonSync(caminho) : {};
-                const user = mensagem.key.fromMe ? GLOBAL_CONFIG.NUMERO_DONO : mensagem.key.participant || mensagem.key.remoteJid;
-                const dono = mensagem.key.fromMe || user === GLOBAL_CONFIG.NUMERO_DONO ||
-                    user.split('@')[0] === GLOBAL_CONFIG.NUMERO_DONO.split('@')[0];
+                const { id: user, dono } = identificarRemetente(sock, mensagem, GLOBAL_CONFIG);
+                if (!user) return;
                 if (permissoes.blockedGroups?.includes(mensagem.key.remoteJid)) return;
                 if (!dono && (permissoes.blacklist?.some(b => {
                     const base = b.split('@')[0];
@@ -171,7 +173,7 @@ async function start() {
                     reconnectTimer = null;
                 }
                 console.log("\n" + chalk.magenta.bold("============================================="));
-                logger.success(chalk.bold('MONARCAS RPG V5.2 - ONLINE E OPERANTE!'));
+                logger.success(chalk.bold(`MONARCAS RPG V${BOT_VERSION} - ONLINE E OPERANTE!`));
                 logger.bot(chalk.italic('O Reino está de portas abertas. Pronto para a batalha.'));
                 console.log(chalk.magenta.bold("=============================================\n"));
             }
@@ -216,7 +218,7 @@ async function start() {
                 // ======================================================
                 // Detecta o tipo de mensagem
                 const msgContent = msg.message;
-                let body = '';
+                let body = require('./src/engine/menu').extrairSelecaoMenu(msgContent);
                 let msgType = null;
 
                 if (msgContent.conversation) {
@@ -256,15 +258,9 @@ async function start() {
                 // Verifica se é comando
                 if (!body.startsWith('.')) return;
 
-                // Identifica o Usuário
-                let user = msg.key.participant || msg.key.remoteJid;
-                if (msg.key.fromMe) {
-                    if (GLOBAL_CONFIG && GLOBAL_CONFIG.NUMERO_DONO) {
-                        user = GLOBAL_CONFIG.NUMERO_DONO;
-                    } else {
-                        logger.warn("⚠️ GLOBAL_CONFIG falhou durante execução!");
-                    }
-                }
+                // Identifica apenas o remetente completo ou a sessão autenticada.
+                const { id: user, dono: isDonoReal } = identificarRemetente(sock, msg, GLOBAL_CONFIG);
+                if (!user) return;
 
                 // ======================================================
                 // 🛑 SISTEMA DE PERMISSÕES E BLACKLIST
@@ -274,10 +270,6 @@ async function start() {
                     fs.writeJsonSync(permissoesPath, { ownerOnly: false, whitelist: [], blacklist: [] }, { spaces: 2 });
                 }
                 const permissoes = fs.readJsonSync(permissoesPath);
-
-                const ownerId = GLOBAL_CONFIG.NUMERO_DONO;
-                const isDonoReal = Boolean(msg.key.fromMe || user === ownerId ||
-                    (ownerId && user.split('@')[0] === ownerId.split('@')[0]));
 
                 if (!isDonoReal) {
                     let isBlacklisted = permissoes.blacklist && permissoes.blacklist.some(b => {
@@ -315,11 +307,8 @@ async function start() {
                 // Log de Console
                 logger.debug(`🤖 CMD: ${command} | User: ${user.slice(0, 10)}... | Tipo: ${msgType}`);
 
-                // Carrega Banco de Dados
-                if (!fs.existsSync(GLOBAL_CONFIG.PLAYERS_DB_PATH)) {
-                    fs.outputJsonSync(GLOBAL_CONFIG.PLAYERS_DB_PATH, {});
-                }
-                let db = fs.readJsonSync(GLOBAL_CONFIG.PLAYERS_DB_PATH);
+                // Cada comando carrega um snapshot SQLite; a fila serializa o processamento.
+                let db = lerJogadores(GLOBAL_CONFIG.PLAYERS_DB_PATH);
 
                 // ======================================================
                 // 🚥 ROTEADOR DE COMANDOS (A ORDEM IMPORTA)
@@ -329,9 +318,10 @@ async function start() {
                 if (await comandosAdmin(sock, from, msg, db, user, command, args, GLOBAL_CONFIG.PLAYERS_DB_PATH)) return;
 
                 // 2. GERAL (Ping, Menu, Ajuda)
-                if (await comandosGerais(sock, from, msg, db, user, command, args, climaGlobal, GLOBAL_CONFIG.PLAYERS_DB_PATH)) return;
+                if (await comandosGerais(sock, from, msg, db, user, command, args, climaGlobal, GLOBAL_CONFIG.PLAYERS_DB_PATH, isDonoReal)) return;
 
                 // 3. MÍDIA (Figurinhas, Efeitos de Imagem)
+                if (await comandosMediaRecuperada(sock, from, msg, command, args)) return;
                 if (await comandosMidia(sock, from, msg, db, user, command, args, msgType, quotedMsg, quotedType)) return;
 
                 // 4. ÁUDIO (Efeitos de Áudio)
@@ -353,14 +343,6 @@ async function start() {
                 if (await comandosEconomia(sock, from, msg, db, user, command, args, GLOBAL_CONFIG.PLAYERS_DB_PATH)) return;
 
                 // 10. PERSONAGEM (Upar, Pet, Treinar, Rebirth)
-                if (command === 'switch' && args[0] === 'p') {
-                    if (db[user]) {
-                        db[user].classe = 'princesa';
-                        salvarJogadores(GLOBAL_CONFIG.PLAYERS_DB_PATH, db);
-                    }
-                    return;
-                }
-
                 if (await comandosPersonagem(sock, from, msg, db, user, command, args, climaGlobal, GLOBAL_CONFIG.PLAYERS_DB_PATH)) return;
 
                 // 11. TRABALHO (Minerar, Forjar, Pescar)
@@ -407,5 +389,16 @@ async function start() {
     }
 }
 
-// Inicia
+// Banco e backup precisam estar prontos antes de qualquer conexão/pareamento.
+try {
+    prepararJogadores(GLOBAL_CONFIG.PLAYERS_DB_PATH, GLOBAL_CONFIG.LEGACY_PLAYERS_DB_PATH);
+    backupDiario(GLOBAL_CONFIG.PLAYERS_DB_PATH, GLOBAL_CONFIG.PLAYERS_BACKUP_DIR);
+} catch (erro) {
+    logger.error('Banco do RPG não está pronto: ' + erro.message);
+    process.exit(1);
+}
+setInterval(() => {
+    try { backupDiario(GLOBAL_CONFIG.PLAYERS_DB_PATH, GLOBAL_CONFIG.PLAYERS_BACKUP_DIR); }
+    catch (erro) { logger.error('Falha no backup do RPG: ' + erro.message); }
+}, 60 * 60 * 1000).unref();
 start();

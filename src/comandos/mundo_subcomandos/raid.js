@@ -1,6 +1,7 @@
 // Raid global: participações econômicas pertencem à chave do jogador, nunca ao apelido.
 const { salvarJogadores } = require("../../engine/jogadores");
 const { calcularStatus } = require("../../engine/sistemas");
+const { ganharXp } = require("../../engine/progressao");
 const INTERVALO_RAID = 24 * 60 * 60 * 1000;
 const INTERVALO_ATAQUE = 5000;
 const PREMIO_MAXIMO = 5000;
@@ -99,6 +100,7 @@ async function raid(sock, from, message, db, user, args, playersPath, climaGloba
     const primeira = !Object.hasOwn(boss.participantes, user) || !danoValido(boss.participantes[user]);
     const revida = Math.floor(boss.atk * (0.8 + Math.random() * 0.4));
     let danoRecebido = Math.max(10, revida - Math.floor(stats.defTotal / 2));
+    if (stats.evasao > 0 && Math.random() < stats.evasao) danoRecebido = 0;
     // O primeiro confronto sempre permite participar sem morrer instantaneamente.
     if (primeira) danoRecebido = Math.min(danoRecebido, Math.floor(p.hp / 2));
     p.hp = Math.max(0, p.hp - danoRecebido);
@@ -108,7 +110,7 @@ async function raid(sock, from, message, db, user, args, playersPath, climaGloba
     }
 
     let dano = Math.max(1, Math.floor(stats.atkTotal * (0.8 + Math.random() * 0.4)));
-    const critico = Math.random() < Math.max(0, Math.min(1, stats.crit || 0.1));
+    const critico = Math.random() < stats.crit;
     if (critico) dano = Math.floor(dano * 1.5);
     dano = Math.min(boss.hp, dano); // somente HP perdido, sem prêmio por overkill
     boss.hp -= dano;
@@ -125,15 +127,15 @@ async function raid(sock, from, message, db, user, args, playersPath, climaGloba
             const jogador = jogadorPorId(db, id);
             if (!jogador) continue;
             // Não sobrescrever um saldo legado inválido ou não verificável.
-            if (![jogador.moedas, jogador.xp].every(valor => Number.isSafeInteger(valor) && valor >= 0)) {
+            if (!Number.isSafeInteger(jogador.moedas) || jogador.moedas < 0 || !Number.isFinite(jogador.xp) || jogador.xp < 0 || jogador.xp > Number.MAX_SAFE_INTEGER) {
                 msgFim += `${jogador.nome || "Participante"}: saldo requer conferência; prêmio não aplicado.
 `;
                 continue;
             }
             const premio = Number(BigInt(PREMIO_MAXIMO) * BigInt(contribuicao) / total);
             jogador.moedas = creditado(jogador.moedas, premio);
-            jogador.xp = creditado(jogador.xp, premio);
-            msgFim += `${jogador.nome || "Participante"}: ${premio} ouro e ${premio} XP\n`;
+            const xp = ganharXp(jogador, premio);
+            msgFim += `${jogador.nome || "Participante"}: ${premio} ouro e ${xp.ganho} XP${xp.niveis ? ` (Nvl ${jogador.nivel})` : ''}\n`;
         }
         db["_WORLD_BOSS_"] = { ativo: false, proximaInvocacao: boss.proximaInvocacao };
         salvarJogadores(playersPath, db);

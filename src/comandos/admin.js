@@ -2,88 +2,76 @@
 const fs = require("fs-extra");
 const { salvarJogadores } = require('../engine/jogadores');
 const { DUNGEON_DATA } = require("../dados/constantes");
+const { ehDonoDaMensagem, idsDono, normalizarJid } = require('../engine/dono');
+const { classeSecretaLiberada } = require('../engine/classes');
+const { pedirConfirmacao, consumirConfirmacao } = require('../engine/confirmacoes');
+const { normalizarBusca } = require('../engine/busca');
+const { ganharXp } = require('../engine/progressao');
+const { calcularStatus } = require('../engine/sistemas');
 
 // Carrega as configurações do arquivo de config
 const CONFIG = require("../config");
 
+const {modGrupo}=require('../engine/moderacao-grupo');
+const ADMIN = new Set(['promote','promover','demote','rebaixar','admin','terremoto','matar','reviver','gm','dar','gold','xp','reiniciar','manutencao','owneronly','dormir','banir','blacklist','ban','desbanir','unblacklist','unban','whitelist','wl','blockgroup','unblockgroup','bloqueargrupo','desbloqueargrupo','switch']);
+const jogadorValido = conta => Boolean(conta?.classe && Number.isSafeInteger(conta.nivel) && conta.nivel > 0);
+function alvoExato(db,message,args) {
+    const mencao=message?.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
+    if (mencao) return Object.hasOwn(db,mencao) && jogadorValido(db[mencao]) ? mencao : null;
+    const busca=normalizarBusca(args.join(' '));
+    if (!busca) return null;
+    const matches=Object.keys(db).filter(id=>jogadorValido(db[id]) && normalizarBusca(db[id].nome || '')===busca);
+    return matches.length===1?matches[0]:null;
+}
 async function comandosAdmin(sock, from, message, db, user, command, args, playersPath) {
     // 🔒 SEGURANÇA: Apenas o dono pode usar comandos de admin
-    const isOwner = user === CONFIG.NUMERO_DONO || message.key.fromMe;
-    if (!isOwner) return false;
+    const isOwner = ehDonoDaMensagem(sock, message, CONFIG);
+    if (!isOwner) return ADMIN.has(command) ? sock.sendMessage(from, {text:'🚫 Comando reservado ao dono.'}) : false;
+
+    if (['promote','promover','demote','rebaixar'].includes(command)) return modGrupo(sock,from,message,user,command,args,CONFIG);
 
     let p = db[user];
 
     // ==========================================================
     // 😈 TROLL / ASSUSTAR JOGADORES
     // ==========================================================
+    if (command === 'switch') {
+        // O requisito da classe secreta ainda não foi definido pelo TH.
+        if (!p || !classeSecretaLiberada(CONFIG,p)) return sock.sendMessage(from,{text:'🚫 A mudança secreta está desativada até que seu requisito seja aprovado.'});
+        return sock.sendMessage(from,{text:'Recurso ainda não implementado.'});
+    }
+
     if (command === "terremoto") {
-        let count = 0;
-        for (let jid in db) {
-            // Ignora a conta do bot/guildas e só mexe em jogadores que existem
-            if (db[jid] && typeof db[jid] === 'object' && db[jid].nivel) {
-                db[jid].hp = 1;
-                db[jid].mp = 1;
-                count++;
-            }
+        const chave=`admin-terremoto:${from}:${user}`;
+        const jogadores=Object.keys(db).filter(id=>jogadorValido(db[id])).sort();
+        if (args[0]?.toLowerCase()!=='sim') {
+            pedirConfirmacao(chave,jogadores);
+            return sock.sendMessage(from,{text:`⚠️ Reduzir HP/MP de ${jogadores.length} personagens do RPG a 1? Digite .terremoto sim (90 s).`});
         }
-        salvarJogadores(playersPath, db);
-        return sock.sendMessage(from, { text: `🌍 *TERREMOTO GLOBAL!* 🌍\n\nA terra tremeu e *${count} jogadores* quase morreram!\nTodos estão com 1 de HP e 1 de MP agora.` });
+        const anteriores=consumirConfirmacao(chave);
+        if (!anteriores || JSON.stringify(anteriores)!==JSON.stringify(jogadores)) return sock.sendMessage(from,{text:'❌ Confirmação ausente ou jogadores mudaram. Use .terremoto novamente.'});
+        for (const id of jogadores) {db[id].hp=1;db[id].mp=1;}
+        salvarJogadores(playersPath,db);
+        return sock.sendMessage(from,{text:`🌍 TERREMOTO NO RPG: ${jogadores.length} personagens com HP e MP 1.`});
     }
 
     if (command === "matar") {
-        let alvoId = null;
-        let mencao = message?.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
-        if (mencao) {
-            alvoId = mencao;
-        } else if (args.length > 0) {
-            let busca = args.join(" ").toLowerCase();
-            let achou = false;
-            for (let jid in db) {
-                if (db[jid] && typeof db[jid] === 'object' && db[jid].nome && db[jid].nome.toLowerCase() === busca) {
-                    alvoId = jid; achou = true; break;
-                }
-            }
-            if (!achou) {
-                for (let jid in db) {
-                    if (db[jid] && typeof db[jid] === 'object' && db[jid].nome && db[jid].nome.toLowerCase().includes(busca)) {
-                        alvoId = jid; break;
-                    }
-                }
-            }
+        const chave=`admin-matar:${from}:${user}`;
+        if (args[0]?.toLowerCase()!=='sim') {
+            const alvo=alvoExato(db,message,args);
+            if (!alvo) {consumirConfirmacao(chave);return sock.sendMessage(from,{text:'❌ Personagem não encontrado ou apelido ambíguo. Use menção ou nome completo.'});}
+            pedirConfirmacao(chave,alvo);
+            return sock.sendMessage(from,{text:`⚠️ Zerar HP do personagem ${db[alvo].nome} no RPG? Digite .matar sim (90 s).`});
         }
-
-        if (!alvoId || !db[alvoId]) {
-            return sock.sendMessage(from, { text: `❌ Não encontrei ninguém para matar. Tente usar a menção (@user) ou o nome.` });
-        }
-
-        db[alvoId].hp = 0;
+        const alvo=consumirConfirmacao(chave);
+        if (!alvo || !jogadorValido(db[alvo])) return sock.sendMessage(from,{text:'❌ Confirmação ausente ou personagem não encontrado.'});
+        db[alvo].hp=0;
         salvarJogadores(playersPath, db);
-        let nomeAlvo = db[alvoId].nome || 'O jogador';
-        return sock.sendMessage(from, { text: `🥀 *ASSASSINATO DIVINO!* 🥀\n\n${nomeAlvo} sofreu a ira dos deuses e morreu instantaneamente!` });
+        return sock.sendMessage(from,{text:`🥀 HP de ${db[alvo].nome} zerado no RPG.`});
     }
 
     if (command === "reviver") {
-        let alvoId = null;
-        let mencao = message?.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
-        if (mencao) {
-            alvoId = mencao;
-        } else if (args.length > 0) {
-            let busca = args.join(" ").toLowerCase();
-            let achou = false;
-            for (let jid in db) {
-                if (db[jid] && typeof db[jid] === 'object' && db[jid].nome && db[jid].nome.toLowerCase() === busca) {
-                    alvoId = jid; achou = true; break;
-                }
-            }
-            if (!achou) {
-                for (let jid in db) {
-                    if (db[jid] && typeof db[jid] === 'object' && db[jid].nome && db[jid].nome.toLowerCase().includes(busca)) {
-                        alvoId = jid; break;
-                    }
-                }
-            }
-        }
-
+        const alvoId = alvoExato(db,message,args);
         if (!alvoId || !db[alvoId]) {
             return sock.sendMessage(from, { text: `❌ Não encontrei ninguém para reviver. Tente usar a menção (@user) ou o nome.` });
         }
@@ -110,10 +98,9 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
                 // 2. Número direto: .gm god 5511999999999
                 // 3. Sem argumento: aplica em si mesmo
                 let mencao = message.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];
-                let numArg = args[1] ? args[1].replace(/\D/g, '') : null; // remove não-dígitos
-                let alvo = mencao || (numArg ? `${numArg}@s.whatsapp.net` : user);
-                // Tenta também com @lid se não achar com @s.whatsapp.net
-                let alvoDados = db[alvo] || (numArg ? db[`${numArg}@lid`] : null);
+                let numArg = args[1] ? normalizarJid(args[1]) || (/^\d+$/.test(args[1]) ? args[1]+'@s.whatsapp.net' : null) : user;
+                let alvo = mencao || numArg;
+                let alvoDados = alvo && jogadorValido(db[alvo]) ? db[alvo] : null;
                 if (!alvoDados) return sock.sendMessage(from, { text: `❌ Usuário não tem conta no RPG.\nUse *.gm god @menção* (grupo) ou *.gm god [número]* (privado).` });
 
                 alvoDados.nivel = 100;
@@ -135,8 +122,10 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
                 p.nivel = CONFIG.INITIAL_PLAYER_LEVEL;
                 p.xp = 0;
                 p.str = 5; p.int = 5; p.dex = 5; p.vit = 5;
-                p.hp = 150; p.maxHp = 150;
-                p.mp = 50;
+                p.pontos = 5;
+                const statsNovato = calcularStatus(p, "ensolarado");
+                p.hp = statsNovato.maxHp; p.maxHp = statsNovato.maxHp; p.mp = statsNovato.maxMp;
+                delete p.combate; delete p.dungeon_estado;
                 p.moedas = CONFIG.INITIAL_PLAYER_GOLD;
                 salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "👶 *MODO NOVATO:* Seus status foram resetados para o Nível 1." });
@@ -226,9 +215,9 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
         if (!mencao || !db[mencao]) return sock.sendMessage(from, { text: "❌ Marque um usuário válido." });
         if (!Number.isSafeInteger(valor) || valor <= 0) return sock.sendMessage(from, { text: "❌ Informe um valor de XP inteiro e positivo." });
 
-        db[mencao].xp = (db[mencao].xp || 0) + valor;
+        const resultado = ganharXp(db[mencao], valor);
         salvarJogadores(playersPath, db);
-        return sock.sendMessage(from, { text: `👑 +${valor} XP para ${db[mencao].nome || mencao.split("@")[0]}.` });
+        return sock.sendMessage(from, { text: `👑 +${resultado.ganho} XP para ${db[mencao].nome || "jogador"}.${resultado.niveis ? ` Níveis ganhos: ${resultado.niveis}.` : ""}` });
     }
 
     if (command === "reiniciar") {
@@ -278,7 +267,7 @@ async function comandosAdmin(sock, from, message, db, user, command, args, playe
         if (!mencao) return sock.sendMessage(from, { text: "❌ Mencione alguém para banir do bot." });
         
         let p = lerPermissoes();
-        if (mencao === CONFIG.NUMERO_DONO) return sock.sendMessage(from, { text: "❌ Você não pode banir o dono." });
+        if (idsDono(CONFIG).includes(normalizarJid(mencao))) return sock.sendMessage(from, { text: "❌ Você não pode banir o dono." });
         
         if (!p.blacklist) p.blacklist = [];
         if (!p.blacklist.includes(mencao)) {

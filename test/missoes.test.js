@@ -83,8 +83,9 @@ test('MB-030: três contas, troca de apelido, prêmio e espera', async t => {
     db.a.nome = db.c.nome;
     db._WORLD_BOSS_.hp = 1;
     await raid('atacar', 'b');
-    assert.ok(db.a.xp > db.b.xp && db.b.xp > 0);
-    assert.ok(db.a.xp + db.b.xp <= 5000);
+    const xpGanho = p => p.xp + 250 * ((p.nivel - 1) * p.nivel - 90);
+    assert.ok(xpGanho(db.a) > xpGanho(db.b) && xpGanho(db.b) > 0);
+    assert.ok(xpGanho(db.a) + xpGanho(db.b) <= 5000);
     assert.equal(db.c.xp, 0);
     await raid('invocar');
     assert.equal(db._WORLD_BOSS_.ativo, false);

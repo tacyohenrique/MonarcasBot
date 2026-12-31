@@ -1,5 +1,5 @@
 const axios = require("axios");
-const Jimp = require("jimp"); // Necessário para o Perfil
+const { API_BASE_URL } = require("../config");
 const { SPRITES, CLASSES, PETS_DATA } = require("../dados/constantes");
 
 // 🧠 FUNÇÃO 0: VERIFICAR INTEGRIDADE
@@ -46,8 +46,11 @@ function calcularStatus(p, climaAtual) {
     let hora = new Date().getHours();
     let isNoite = (hora >= 18 || hora < 6);
     // DEX influencia a chance de crítico
-    let critChance = 0.1 + (p.dex || 0) * 0.01; // +1% de crítico por ponto de DEX
-    p.bonusCritico = isNoite ? critChance + 0.10 : critChance;
+    const passivas = base.passiva_combate || {};
+    const critChance = (base.crit ?? 0.1) + (p.dex || 0) * 0.01 +
+        (isNoite ? 0.10 : 0) + (passivas.chance_critica || 0);
+    p.bonusCritico = Math.max(0, Math.min(1, critChance));
+    const evasao = Math.max(0, Math.min(1, (passivas.evasao || 0) + (climaAtual === "neblina" ? 0.20 : 0)));
     
     if (!isNoite) defTotal += Math.floor(defTotal * 0.10);
     if (climaAtual === "chuva" && base.tipo === "magico") atkTotal += Math.floor(atkTotal * 0.20);
@@ -73,7 +76,7 @@ function calcularStatus(p, climaAtual) {
         }
     }
 
-    return { maxHp, maxMp, atkTotal, defTotal, atributoPrincipal, crit: p.bonusCritico, dex: p.dex };
+    return { maxHp, maxMp, atkTotal, defTotal, atributoPrincipal, crit: p.bonusCritico, evasao, dex: p.dex };
 }
 
 // Timeout e validação compartilhados: uma página HTML 200 não é uma imagem de batalha.
@@ -85,22 +88,33 @@ async function baixarImagemBatalha(url, params) {
     return imagem;
 }
 
+function nomeVisual(nome) {
+    const limpo=String(nome || '').normalize('NFC').replace(/[_\u0000-\u001f\u007f-\u009f]/gu,' ').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu,'').trim();
+    return [...limpo].slice(0,80).join('') || 'Sem nome';
+}
+function rotuloLuta(player) { return `⚔️ Luta de *${nomeVisual(player?.nome).replace(/[*_~`]/g,'')}*`; }
+
 // 🎨 FUNÇÃO 2: RENDERIZAR BATALHA (VISUAL NOVO VIA API) 🖼️✨
 async function renderizarBatalha(player, mobName, mobHpAtual, mobHpMax, local, climaAtual) {
     try {
         let s = calcularStatus(player, climaAtual);
         // 👇 LINK DA SUA API NA VERCEL
-        const apiUrl = `https://monarcas-api.vercel.app/api/batalha`; 
+        const apiUrl = `${API_BASE_URL}/api/batalha`;
         
+        const emTorre=Boolean(player.combate?.isTorre);
+        const idMob=emTorre?(player.combate.idOriginal||'guardiao_torre'):mobName;
         const params = {
-            nome: player.nome,
+            nome: nomeVisual(player.nome),
             classe: player.classe === 'lorde_ossos' ? 'lordedosossos' : (player.classe || "campones"),
-            monstro: mobName, // Ex: "necromante"
+            monstro: idMob,
             hp: player.hp,
             maxhp: s.maxHp,
+            mp: player.mp ?? 0,
+            maxmp: s.maxMp,
             hpmonstro: mobHpAtual,
             maxhpmonstro: mobHpMax,
-            local: local || "floresta"
+            local: emTorre ? 'torre' : (local || "floresta"),
+            ...(emTorre?{nomeinimigo:nomeVisual(mobName)}:{})
         };
 
         return await baixarImagemBatalha(apiUrl, params);
@@ -116,15 +130,17 @@ async function renderizarBatalha(player, mobName, mobHpAtual, mobHpMax, local, c
 async function renderizarDungeon(player, tipoEvento, salaNum) {
     try {
         let s = calcularStatus(player, "neutro");
-        const apiUrl = `https://monarcas-api.vercel.app/api/batalha`; 
+        const apiUrl = `${API_BASE_URL}/api/batalha`;
         
         // Mapeamento: se tipoEvento for "bau", a API busca "bau.png" em assets
         const params = {
-            nome: player.nome,
+            nome: nomeVisual(player.nome),
             classe: player.classe || "campones",
             monstro: tipoEvento, // "bau", "armadilha", "corredor", "entrada"
             hp: player.hp,
             maxhp: s.maxHp,
+            mp: player.mp ?? 0,
+            maxmp: s.maxMp,
             hpmonstro: salaNum, // Hack: Passamos o nº da sala aqui
             maxhpmonstro: 10,   // Valor dummy
             local: "dungeon"    // Define o background de dungeon
@@ -155,11 +171,12 @@ function engineBatalha(p1, p2, nome1, nome2, climaAtual) {
         log += `*--- TURNO ${turno} ---*\n`;
 
         // Ataque do Jogador 1
-        let dano1 = Math.max(0, Math.floor(stats1.atkTotal * (0.8 + Math.random() * 0.4) - stats2.defTotal / 2));
-        let isCrit1 = Math.random() < (stats1.crit || 0.1);
+        const esquivou1 = stats2.evasao > 0 && Math.random() < stats2.evasao;
+        let dano1 = esquivou1 ? 0 : Math.max(0, Math.floor(stats1.atkTotal * (0.8 + Math.random() * 0.4) - stats2.defTotal / 2));
+        let isCrit1 = !esquivou1 && Math.random() < stats1.crit;
         if (isCrit1) dano1 = Math.floor(dano1 * 1.5);
         hp2 -= dano1;
-        log += `${nome1} atacou ${nome2} causando *${dano1}* de dano${isCrit1 ? " 💥 (Crítico!)" : ""}. (HP: ${Math.max(0, hp2)})\n`;
+        log += `${nome1} atacou ${nome2} causando *${dano1}* de dano${esquivou1 ? " 💨 (Esquiva!)" : ""}${isCrit1 ? " 💥 (Crítico!)" : ""}. (HP: ${Math.max(0, hp2)})\n`;
 
         if (hp2 <= 0) {
             vencedor = "A";
@@ -168,11 +185,12 @@ function engineBatalha(p1, p2, nome1, nome2, climaAtual) {
         }
 
         // Ataque do Jogador 2
-        let dano2 = Math.max(0, Math.floor(stats2.atkTotal * (0.8 + Math.random() * 0.4) - stats1.defTotal / 2));
-        let isCrit2 = Math.random() < (stats2.crit || 0.1);
+        const esquivou2 = stats1.evasao > 0 && Math.random() < stats1.evasao;
+        let dano2 = esquivou2 ? 0 : Math.max(0, Math.floor(stats2.atkTotal * (0.8 + Math.random() * 0.4) - stats1.defTotal / 2));
+        let isCrit2 = !esquivou2 && Math.random() < stats2.crit;
         if (isCrit2) dano2 = Math.floor(dano2 * 1.5);
         hp1 -= dano2;
-        log += `${nome2} atacou ${nome1} causando *${dano2}* de dano${isCrit2 ? " 💥 (Crítico!)" : ""}. (HP: ${Math.max(0, hp1)})\n`;
+        log += `${nome2} atacou ${nome1} causando *${dano2}* de dano${esquivou2 ? " 💨 (Esquiva!)" : ""}${isCrit2 ? " 💥 (Crítico!)" : ""}. (HP: ${Math.max(0, hp1)})\n`;
 
         if (hp1 <= 0) {
             vencedor = "B";
@@ -198,101 +216,12 @@ function engineBatalha(p1, p2, nome1, nome2, climaAtual) {
     return { log, vencedor };
 }
 
-// 👤 FUNÇÃO 5: GERAR CARD DE PERFIL (MANTIDA ORIGINAL COM JIMP)
-async function gerarPerfilImagem(p, stats, pfpUrl) {
-    try {
-        // Se não tiver rpg.jpg, cria fundo preto
-        let fundoUrl = "./rpg.jpg";
-        let image = await Jimp.read(fundoUrl).catch(() => new Jimp(800, 500, 0x000000ff));
-        image.resize(800, 500);
-
-        // Painel
-        let painel = new Jimp(720, 420, 0x000000BF);
-        image.composite(painel, 40, 40);
-
-        // Fontes
-        let fonteTitulo = await Jimp.loadFont(Jimp.FONT_SANS_32_WHITE);
-        let fonteTexto = await Jimp.loadFont(Jimp.FONT_SANS_16_WHITE);
-
-        // Avatar
-        let avatar = await Jimp.read(pfpUrl).catch(() => null);
-        if (!avatar) avatar = await Jimp.read("https://i.imgur.com/6t05F0x.jpeg");
-        
-        avatar.resize(140, 140);
-        avatar.circle();
-        let sombra = new Jimp(146, 146, 0x000000FF);
-        sombra.circle();
-        image.composite(sombra, 57, 57);
-        image.composite(avatar, 60, 60);
-
-        // Textos
-        let nomeDisplay = (p.nome || "Desconhecido").toUpperCase().substring(0, 20);
-        image.print(fonteTitulo, 230, 60, nomeDisplay);
-
-        const TITULOS_REBIRTH = { 0: "Viajante", 1: "Lendário", 2: "Semideus", 3: "Deus", 4: "Deus Supremo", 5: "Entidade Cósmica" };
-        let titulo = TITULOS_REBIRTH[p.rebirth || 0] || "???";
-        let classeNome = (p.classe || "Campones").toUpperCase();
-        
-        image.print(fonteTexto, 230, 105, `CLASSE: ${classeNome}  |  NVL: ${p.nivel}`);
-        image.print(fonteTexto, 230, 130, `PATENTE: ${titulo}`);
-        
-        let localNome = (p.local || "floresta").toUpperCase();
-        image.print(fonteTexto, 230, 165, `LOCAL: ${localNome}`);
-        
-        let arma = p.equip ? p.equip.nome : "Mãos Nuas";
-        image.print(fonteTexto, 230, 190, `ARMA: ${arma}`);
-
-        // Status
-        let yStats = 240;
-        image.print(fonteTexto, 60, yStats, `ATK TOTAL: ${stats.atkTotal}`);
-        image.print(fonteTexto, 60, yStats + 25, `DEF TOTAL: ${stats.defTotal}`);
-        
-        image.print(fonteTexto, 300, yStats, `STR: ${p.str}   INT: ${p.int}`);
-        image.print(fonteTexto, 300, yStats + 25, `DEX: ${p.dex}   VIT: ${p.vit}`);
-        
-        image.print(fonteTexto, 550, yStats, `OURO: ${p.moedas}`);
-        image.print(fonteTexto, 550, yStats + 25, `PTS: ${p.pontos}`);
-
-        // Barras
-        function drawBarJimp(img, x, y, w, h, corHex, pct) {
-            let fillW = Math.floor(w * pct);
-            if (fillW < 0) fillW = 0; if (fillW > w) fillW = w;
-            img.scan(x, y, w, h, function(xx, yy, idx) {
-                this.bitmap.data[idx + 0] = 30; this.bitmap.data[idx + 1] = 30; this.bitmap.data[idx + 2] = 30; this.bitmap.data[idx + 3] = 255;
-                if (xx < x + fillW) {
-                    if (corHex === "red") { this.bitmap.data[idx]=220; this.bitmap.data[idx+1]=20; this.bitmap.data[idx+2]=60; }
-                    if (corHex === "blue") { this.bitmap.data[idx]=0; this.bitmap.data[idx+1]=191; this.bitmap.data[idx+2]=255; }
-                    if (corHex === "green") { this.bitmap.data[idx]=50; this.bitmap.data[idx+1]=205; this.bitmap.data[idx+2]=50; }
-                    this.bitmap.data[idx + 3] = 255;
-                }
-            });
-        }
-
-        let xpReq = p.nivel * 500;
-        image.print(fonteTexto, 60, 310, "HP");
-        drawBarJimp(image, 100, 310, 600, 15, "red", p.hp/stats.maxHp);
-        
-        image.print(fonteTexto, 60, 340, "MP");
-        drawBarJimp(image, 100, 340, 600, 15, "blue", p.mp/stats.maxMp);
-        
-        image.print(fonteTexto, 60, 370, "XP");
-        drawBarJimp(image, 100, 370, 600, 15, "green", p.xp/xpReq);
-        
-        image.print(fonteTexto, 350, 310, `${p.hp}/${stats.maxHp}`);
-        image.print(fonteTexto, 350, 340, `${p.mp}/${stats.maxMp}`);
-
-        return await image.getBufferAsync(Jimp.MIME_JPEG);
-    } catch (e) {
-        console.error("Erro Perfil Jimp:", e);
-        return null;
-    }
-}
-
 module.exports = {
     verificarIntegridade,
     calcularStatus,
     engineBatalha,
+    nomeVisual,
+    rotuloLuta,
     renderizarBatalha,
-    renderizarDungeon,
-    gerarPerfilImagem
+    renderizarDungeon
 };

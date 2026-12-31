@@ -1,8 +1,10 @@
 // 📂 src/comandos/aventura.js
 const { salvarJogadores } = require('../engine/jogadores');
 const { MOBS, ITENS, POCOES, SKILLS, LOCAIS, CLASSES, CLASS_SKILLS, SKILL_TREE } = require('../dados/constantes');
-const { calcularStatus, renderizarBatalha, renderizarDungeon } = require('../engine/sistemas');
+const { calcularStatus, renderizarBatalha, renderizarDungeon, rotuloLuta } = require('../engine/sistemas');
 const { normalizarDificuldadeDungeon } = require('./mundo_subcomandos/dungeon');
+const { ganharXp } = require('../engine/progressao');
+const { buscarItem, buscarItemQuantidade, normalizarBusca, lerQuantidade } = require('../engine/busca');
 
 function fugirDoCombate(p) {
     const c = p.combate;
@@ -41,12 +43,12 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 if (!buffer) throw new Error("Imagem indisponível");
                 await sock.sendMessage(from, {
                     image: buffer,
-                    caption: `⚠️ *VOCÊ JÁ ESTÁ EM LUTA!*\n\n👹 *${c.inimigo.toUpperCase()}* (HP: ${c.hpInimigo}/${c.maxHpInimigo})\n\n👇 *AÇÕES:*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`
+                    caption: `${rotuloLuta(p)}\n⚠️ *VOCÊ JÁ ESTÁ EM LUTA!*\n\n👹 *${c.inimigo.toUpperCase()}* (HP: ${c.hpInimigo}/${c.maxHpInimigo})\n\n👇 *AÇÕES:*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`
                 });
             } catch (e) {
                 const c = p.combate;
                 const status = calcularStatus(p, climaGlobal);
-                return sock.sendMessage(from, { text: `⚠️ Você já está em luta! ${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP. Sua vida: ${p.hp}/${status.maxHp} HP | MP: ${p.mp}/${status.maxMp}. Use .atacar, .skill, .pocoes ou .fugir` });
+                return sock.sendMessage(from, { text: `${rotuloLuta(p)}\n⚠️ Você já está em luta! ${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP. Sua vida: ${p.hp}/${status.maxHp} HP | MP: ${p.mp}/${status.maxMp}. Use .atacar, .skill, .pocoes ou .fugir` });
             }
             return true;
         }
@@ -88,7 +90,7 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
         salvarJogadores(playersPath, db);
         await sock.sendMessage(from, { text: `🔍 Explorando *${area.nome}*...` });
 
-        const encontro = `⚔️ *UM INIMIGO APARECEU!* ⚔️\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp}/${baseMob.hp} | ⚔️ ATK: ${baseMob.atk}\nSua vida: ${p.hp}/${stats.maxHp} HP | MP: ${p.mp}/${stats.maxMp}\n\n👇 *AÇÕES:*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`;
+        const encontro = `${rotuloLuta(p)}\n⚔️ *UM INIMIGO APARECEU!* ⚔️\n\n👹 *${mobName.toUpperCase()}*\n❤️ HP: ${baseMob.hp}/${baseMob.hp} | ⚔️ ATK: ${baseMob.atk}\nSua vida: ${p.hp}/${stats.maxHp} HP | MP: ${p.mp}/${stats.maxMp}\n\n👇 *AÇÕES:*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`;
         try {
             const buffer = await renderizarBatalha(p, mobName, baseMob.hp, baseMob.hp, p.local, climaGlobal);
             if (!buffer) throw Error('Imagem indisponível');
@@ -153,10 +155,9 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
         // --- ATACAR ---
         if (command === 'atacar') {
             let passivas = CLASSES[(p.classe || '').toLowerCase()]?.passiva_combate || {};
-            let hitChance = 0.85 + (p.dex * 0.005);
+            let hitChance = Math.max(0, Math.min(1, 0.85 + (p.dex * 0.005)));
             if (Math.random() < hitChance) {
-                let critRate = (CLASSES[p.classe] ? CLASSES[p.classe].crit : 0.1) + (passivas.chance_critica || 0);
-                let isCrit = Math.random() < critRate;
+                let isCrit = Math.random() < s.crit;
                 let buffAtk = c.buff_atk ? (1 + c.buff_atk) : 1;
                 
                 let danoBase = Math.floor(s.atkTotal * buffAtk * (isCrit ? 1.5 : 1));
@@ -196,22 +197,15 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                     let d = SKILLS[s];
                     if (!d) return "";
                     let custoMP = d.custo || (d.danoMult ? Math.floor(d.danoMult * 15) : (d.cura ? Math.floor(d.cura * 0.5) : 20));
-                    let atalho = d.nome.replace(/[^a-zA-ZáéíóúãõçÁÉÍÓÚÃÕÇ ]/g, '').trim().split(' ')[0].toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-                    return `🔹 *${d.nome}* [Atalho: ${atalho}] (${custoMP} MP)`;
+                    return `🔹 *${d.nome}* [Código: ${s}] (${custoMP} MP)`;
                 }).join('\n');
-                return sock.sendMessage(from, { text: `📜 *SUAS SKILLS DISPONÍVEIS*\n\n${lista}\n\n👉 Para usar digite: *.skill [atalho]*` });
+                return sock.sendMessage(from, { text: `📜 *SUAS SKILLS DISPONÍVEIS*\n\n${lista}\n\n👉 Para usar digite: *.skill [código ou nome]*` });
             }
 
-            let skillStr = args.join(' ').toLowerCase();
-            const removeAcentos = (str) => str.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-            let skillStrLimpo = removeAcentos(skillStr);
-
-            let skillFound = minhasSkills.find(s => {
-                if (s === skillNome) return true;
-                if (!SKILLS[s]) return false;
-                let nomeLimpo = removeAcentos(SKILLS[s].nome.toLowerCase());
-                return nomeLimpo.includes(skillStrLimpo);
-            });
+            const disponiveis = Object.fromEntries(minhasSkills.filter(id => SKILLS[id]).map(id => [id, SKILLS[id]]));
+            const consulta = normalizarBusca(args.join(' '));
+            const atalhos = Object.entries(disponiveis).filter(([, d]) => normalizarBusca(d.nome).startsWith(consulta + '_'));
+            let skillFound = buscarItem(disponiveis, args.join(' ')) || (consulta && atalhos.length === 1 ? atalhos[0][0] : null);
 
             if (!skillFound) {
                 return sock.sendMessage(from, { text: `❌ Você não possui a skill "${args.join(' ')}" ou não tem nível para ela.` });
@@ -232,7 +226,8 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 if (passivas.cura_bonus) curaReal = Math.floor(curaReal * (1 + passivas.cura_bonus));
                 p.hp = Math.min(s.maxHp, p.hp + curaReal);
                 log += `✨ ${skillData.nome}: Curou *${curaReal}* HP!\n`;
-            } else {
+            }
+            if (skillData.danoMult || !skillData.cura) {
                 let buffAtk = c.buff_atk ? (1 + c.buff_atk) : 1;
                 let mult = skillData.danoMult || 1;
                 let danoMagico = Math.floor(s.atkTotal * buffAtk * mult);
@@ -301,7 +296,10 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                 ganhoOuro += bonusOuroRebirth;
             }
 
-            p.xp += ganhoXP;
+            const xpBatalha = ganharXp(p, ganhoXP);
+            ganhoXP = xpBatalha.ganho;
+            let upou = xpBatalha.niveis;
+            let limiteXp = xpBatalha.limiteAtingido;
             p.moedas += ganhoOuro;
             let extraMsg = "";
 
@@ -411,46 +409,25 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
                     let premioXP = p.missao.xp || 0;
 
                     if (p.missao.isGuilda) {
-                        if (!db.guildas) db.guildas = {};
-                        let g = db.guildas[p.missao.guildaNome];
-                        // Verifica se guilda tem ouro pra pagar
-                        if (g && g.cofre >= premioOuro) {
-                            g.cofre -= premioOuro;
-                            p.moedas += premioOuro;
-                            p.xp += premioXP;
-                            extraMsg += `\n✅ MISSÃO DA GUILDA CUMPRIDA! (+${premioOuro}g)`;
-                        } else {
-                            p.xp += premioXP;
-                            extraMsg += `\n⚠️ GUILDA SEM FUNDOS! (Recebeu apenas XP)`;
-                        }
+                        const { finalizarMissaoGuilda } = require('../engine/missoes-guilda');
+                        const resultado = finalizarMissaoGuilda(db, user);
+                        extraMsg += resultado.mensagem || '';
+                        upou += resultado.niveis || 0;
+                        limiteXp ||= Boolean(resultado.limiteAtingido);
                     } else {
                         p.moedas += premioOuro;
-                        p.xp += premioXP;
+                        const xpMissao = ganharXp(p, premioXP);
+                        upou += xpMissao.niveis;
+                        limiteXp ||= xpMissao.limiteAtingido;
                         extraMsg += `\n✅ MISSÃO COMPLETA! (+${premioOuro}g)`;
                     }
                     p.missao = null;
                 }
             }
 
-            // 5. LEVEL UP
-            let nivelMaximo = 50 + ((p.rebirth || 0) * 100);
-            let upou = 0;
-            while (p.xp >= p.nivel * 500 && p.nivel < nivelMaximo) {
-                p.xp -= p.nivel * 500;
-                p.nivel++;
-                p.pontos += 5;
-                upou++;
-            }
-            if (upou > 0) {
-                let novos = calcularStatus(p, climaGlobal);
-                p.hp = novos.maxHp;
-                p.mp = novos.maxMp;
-                extraMsg += `\n🎉 LEVEL UP! Você subiu ${upou} nível(is)! (Nvl ${p.nivel})`;
-            }
-            if (p.nivel >= nivelMaximo && p.xp >= p.nivel * 500) {
-                p.xp = (p.nivel * 500) - 1;
-                extraMsg += `\n⚠️ *NÍVEL MÁXIMO!* (.rebirth)`;
-            }
+            // A progressão não restaura HP/MP: a vida resultante do combate é preservada.
+            if (upou > 0) extraMsg += `\n🎉 LEVEL UP! Você subiu ${upou} nível(is)! (Nvl ${p.nivel})`;
+            if (limiteXp) extraMsg += `\n⚠️ *NÍVEL MÁXIMO!* (.rebirth)`;
 
             delete p.combate;
             salvarJogadores(playersPath, db);
@@ -462,6 +439,8 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
             if (c.stuns && c.stuns > 0) {
                 c.stuns--;
                 log += `😵 ${c.inimigo.toUpperCase()} está cego/atordoado e pulou o turno!\n`;
+            } else if (s.evasao > 0 && Math.random() < s.evasao) {
+                log += "💨 Você esquivou do ataque do inimigo!\n";
             } else {
                 let buffDef = c.buff_def ? (1 + c.buff_def) : 1;
                 let danoMobBruto = Math.floor((c.atkInimigo || 5) * (0.8 + Math.random() * 0.4));
@@ -497,10 +476,10 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
             if (!buffer) throw new Error("Imagem de batalha indisponível");
             await sock.sendMessage(from, {
                 image: buffer,
-                caption: `⚔️ *COMBATE EM ANDAMENTO*\n\n${log}\n❤️ ${p.hp}/${s.maxHp}  |  💧 ${p.mp}/${s.maxMp}\n\n👇 *SUA VEZ!*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`
+                caption: `${rotuloLuta(p)}\n⚔️ *COMBATE EM ANDAMENTO*\n\n${log}\n❤️ ${p.hp}/${s.maxHp}  |  💧 ${p.mp}/${s.maxMp}\n\n👇 *SUA VEZ!*\n🗡️ .atacar\n🔥 .skill\n🧪 .pocoes\n🏃 .fugir`
             });
         } catch (e) {
-            return sock.sendMessage(from, { text: `⚔️ *COMBATE EM ANDAMENTO*\n${log}\n${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP\n❤️ ${p.hp}/${s.maxHp} | 💧 ${p.mp}/${s.maxMp}\n.atacar | .skill | .pocoes | .fugir` });
+            return sock.sendMessage(from, { text: `${rotuloLuta(p)}\n⚔️ *COMBATE EM ANDAMENTO*\n${log}\n${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP\n❤️ ${p.hp}/${s.maxHp} | 💧 ${p.mp}/${s.maxMp}\n.atacar | .skill | .pocoes | .fugir` });
         }
         return true;
     }
@@ -583,12 +562,12 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
     // ==========================================================
     if (command === 'usar') {
         if (!db[user]) return sock.sendMessage(from, { text: "❌ Crie sua conta com .classe primeiro." });
-        const item = args[0]?.toLowerCase();
-        if (!item) return sock.sendMessage(from, { text: "👉 Exemplo: .usar pocao_vida [quantidade]" });
-        const dadosPot = Object.hasOwn(POCOES, item) ? POCOES[item] : null;
+        if (!args.length) return sock.sendMessage(from, { text: "👉 Exemplo: .usar pocao_vida [quantidade]" });
+        const { id: item, quantidade } = buscarItemQuantidade(POCOES, args);
+        const dadosPot = item ? POCOES[item] : null;
         if (!dadosPot) return sock.sendMessage(from, { text: "❌ Este item não é usável." });
 
-        let qtdToUse = args[1] === undefined ? 1 : Number(args[1]);
+        let qtdToUse = lerQuantidade(quantidade);
         if (!Number.isSafeInteger(qtdToUse) || qtdToUse < 1) return sock.sendMessage(from, { text: "❌ Informe uma quantidade inteira maior que zero." });
 
         const p = db[user];
@@ -707,7 +686,7 @@ async function comandosAventura(sock, from, message, db, user, command, args, cl
         // Atualiza visual se estiver em combate
         if (p.combate && p.combate.ativo) {
             const c = p.combate;
-            const resumo = `🧪 *ITEM USADO: ${dadosPot.nome}*\n${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP\nSua vida: ${p.hp}/${s.maxHp} HP | MP: ${p.mp}/${s.maxMp}\n.atacar | .skill | .pocoes | .fugir`;
+            const resumo = `${rotuloLuta(p)}\n🧪 *ITEM USADO: ${dadosPot.nome}*\n${c.inimigo}: ${c.hpInimigo}/${c.maxHpInimigo} HP\nSua vida: ${p.hp}/${s.maxHp} HP | MP: ${p.mp}/${s.maxMp}\n.atacar | .skill | .pocoes | .fugir`;
             try {
                 const localImg = c.isDungeonMob ? 'dungeon' : p.local;
                 const buffer = await renderizarBatalha(p, c.inimigo, c.hpInimigo, c.maxHpInimigo, localImg, climaGlobal);

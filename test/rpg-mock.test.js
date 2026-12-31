@@ -3,11 +3,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const CONFIG = require('../src/config');
 const { comandosGerais } = require('../src/comandos/geral');
 const { comandosEconomia } = require('../src/comandos/economia');
 const { comandosPersonagem } = require('../src/comandos/personagem');
 
 function ambiente(t) {
+    const donor = CONFIG.NUMERO_DONO, lid = CONFIG.LID_DONO;
+    CONFIG.NUMERO_DONO = '1000@s.whatsapp.net'; CONFIG.LID_DONO = '';
+    t.after(()=>{ CONFIG.NUMERO_DONO = donor; CONFIG.LID_DONO = lid; });
     const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'monarcas-rpg-'));
     t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
     const arquivo = path.join(pasta, 'jogadores.json');
@@ -31,7 +35,7 @@ function ambiente(t) {
     // Bloqueia chamadas HTTP mesmo se uma regressão tentar consultar a API.
     t.mock.method(require('axios'), 'get', async () => { throw Error('Teste sem rede'); });
     const rodar = (modulo, comando, args = [], contextInfo = {}) => {
-        const msg = { message: { extendedTextMessage: { contextInfo } } };
+        const msg = { key: {remoteJid:'grupo-ficticio@g.us',participant:CONFIG.NUMERO_DONO}, message: { extendedTextMessage: { contextInfo } } };
         const params = [sock, 'grupo-ficticio', msg, db, 'jogadorA', comando, args];
         if (modulo !== comandosEconomia) params.push('neutro');
         return modulo(...params, arquivo);

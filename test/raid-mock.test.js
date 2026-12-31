@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { raid } = require('../src/comandos/mundo_subcomandos/raid');
+const xpTotal = p => p.xp + 250 * (p.nivel - 1) * p.nivel; // XP restante + limiares consumidos
 
 function ambiente(t) {
     const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'monarcas-raid-'));
@@ -56,8 +57,8 @@ test('raid ajuda, invocação única, cooldown persistente, dois jogadores homô
     assert.equal(db.contaA.moedas,100+Math.floor(5000*a/total));
     assert.equal(db.contaB.moedas,100+Math.floor(5000*b/total));
     assert.equal(db.contaC.moedas,100+Math.floor(5000/total));
-    assert.equal(db.contaA.xp+db.contaB.xp+db.contaC.xp,db.contaA.moedas+db.contaB.moedas+db.contaC.moedas-300);
-    assert.ok(db.contaA.xp+db.contaB.xp+db.contaC.xp<=5000);
+    assert.equal(xpTotal(db.contaA)+xpTotal(db.contaB)+xpTotal(db.contaC),db.contaA.moedas+db.contaB.moedas+db.contaC.moedas-300);
+    assert.ok(xpTotal(db.contaA)+xpTotal(db.contaB)+xpTotal(db.contaC)<=5000);
     assert.deepEqual(JSON.parse(fs.readFileSync(players)),db);
     await rodar('contaB',['invocar']);
     assert.match(replies.at(-1),/Titã volta em/);

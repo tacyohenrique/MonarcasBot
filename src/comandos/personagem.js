@@ -1,6 +1,9 @@
 // 📂 src/comandos/personagem.js
 const { salvarJogadores } = require('../engine/jogadores');
-const { PETS_DATA, CLASSES, RECEITAS, LOOT_ITEMS } = require('../dados/constantes');
+const { PETS_DATA, CLASSES } = require('../dados/constantes');
+const { ganharXp, bonusRebirthAcumulado } = require('../engine/progressao');
+const { buscarItem } = require('../engine/busca');
+const { EQUIPAMENTOS, podeEquipar, trocarEquipamento } = require('../engine/equipamentos');
 const { calcularStatus } = require('../engine/sistemas');
 
 async function comandosPersonagem(sock, from, message, db, user, command, args, climaGlobal, playersPath) {
@@ -23,78 +26,28 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
 
     // ⚔️ --- EQUIPAR ---
     if (command === 'equipar') {
-        let arma = args.join("_").toLowerCase();
-        
-        if (!arma) {
-            return sock.sendMessage(from, { text: "⚔️ *USO DO EQUIPAR*\nUse: `.equipar nome_do_item`\nExemplo: `.equipar espada de ferro`\n\n_(Veja as armas que você possui no `.inv` aba Equipamentos)_" });
+        const nome = args.join(' ');
+        if (!nome) {
+            return sock.sendMessage(from, { text: "⚔️ *USO DO EQUIPAR*\nUse: `.equipar nome_do_item`\nExemplo: `.equipar espada de aço`\n\n_(Veja as armas que você possui no `.inv` aba Equipamentos)_" });
         }
-
-        let idEquip = Object.keys(p.materiais || {}).find(k => k === arma || k.replace(/_/g, " ") === args.join(" ").toLowerCase());
-        
-        if (!idEquip || p.materiais[idEquip] <= 0) {
-            return sock.sendMessage(from, { text: `❌ Você não possui o equipamento "${args.join(" ")}" na mochila.` });
+        const id = buscarItem(EQUIPAMENTOS, nome);
+        if (!id || !p.materiais?.[id]) return sock.sendMessage(from, { text: `❌ Você não possui o equipamento "${nome}" na mochila.` });
+        const dados = EQUIPAMENTOS[id];
+        if (!podeEquipar(p, dados)) return sock.sendMessage(from, { text: "❌ Sua classe não pode equipar esse equipamento." });
+        const antigoNome = p.equip?.nome;
+        const troca = trocarEquipamento(p, id);
+        if (!troca.ok) {
+            if (troca.motivo === 'equipamento_legado') return sock.sendMessage(from, { text: "⚠️ Seu equipamento antigo precisa ser identificado antes da troca. Ele não foi perdido." });
+            return sock.sendMessage(from, { text: "❌ Não foi possível trocar o equipamento; a mochila não foi alterada." });
         }
-
-        let equipData = null;
-        if (RECEITAS && RECEITAS[idEquip] && RECEITAS[idEquip].atk !== undefined) equipData = RECEITAS[idEquip];
-        else if (LOOT_ITEMS && LOOT_ITEMS[idEquip] && LOOT_ITEMS[idEquip].atk !== undefined) equipData = LOOT_ITEMS[idEquip];
-
-        if (!equipData) {
-            return sock.sendMessage(from, { text: "❌ Esse item não é um equipamento válido." });
-        }
-
-        let classData = CLASSES[p.classe || 'campones'];
-        let baseClass = classData ? (classData.base || p.classe) : 'campones';
-
-        // Validação de restrição de classe
-        if (equipData.classe && equipData.classe !== p.classe && equipData.classe !== baseClass) {
-            return sock.sendMessage(from, { text: `❌ Esse equipamento é restrito para a classe *${equipData.classe.toUpperCase()}*.` });
-        }
-
-        // Validação Físico/Mágico (para Receitas)
-        if (equipData.tipo && equipData.tipo !== 'chave' && equipData.tipo !== 'material' && equipData.tipo !== 'defesa' && equipData.tipo !== 'hibrido' && equipData.tipo !== 'epica' && equipData.tipo !== 'lendaria' && equipData.tipo !== 'mitica' && equipData.tipo !== 'secreta') {
-            if (classData) {
-                if (classData.tipo === 'fisico' && equipData.tipo === 'magico') {
-                    return sock.sendMessage(from, { text: "❌ Sua classe (Física) não pode equipar armas mágicas!" });
-                }
-                if (classData.tipo === 'magico' && equipData.tipo === 'fisico') {
-                    return sock.sendMessage(from, { text: "❌ Sua classe (Mágica) não pode equipar armas físicas!" });
-                }
-            }
-        }
-
-        // Tudo certo! Vamos equipar.
-        let msg = `⚔️ *ARMAMENTO ALTERADO!*\n`;
-
-        // Se tinha arma, devolve pra mochila
-        if (p.equip && p.equip.nome !== 'Mãos Nuas') {
-            let oldId = p.equip.id;
-            if (oldId) {
-                p.materiais[oldId] = (p.materiais[oldId] || 0) + 1;
-                msg += `📥 _A arma antiga (${p.equip.nome}) foi guardada na mochila._\n`;
-            } else {
-                msg += `🗑️ _A arma antiga (${p.equip.nome}) foi perdida, pois era de uma versão antiga do sistema._\n`;
-            }
-        }
-
-        // Remove a nova da mochila
-        p.materiais[idEquip]--;
-        if (p.materiais[idEquip] <= 0) delete p.materiais[idEquip];
-
-        // Equipa a nova
-        p.equip = {
-            id: idEquip,
-            nome: equipData.nome,
-            atk: equipData.atk || 0,
-            def: equipData.def || 0,
-            hp: equipData.hp || (equipData.def ? equipData.def * 2 : 0)
-        };
-
-        msg += `\n🗡️ Você agora empunha: *${equipData.nome}*!`;
+        if (troca.mesmo) return sock.sendMessage(from, { text: "Você já está usando esse equipamento." });
+        const status = calcularStatus(p, climaGlobal);
+        if (Number.isFinite(p.hp)) p.hp = Math.min(p.hp, status.maxHp);
+        if (Number.isFinite(p.mp)) p.mp = Math.min(p.mp, status.maxMp);
         salvarJogadores(playersPath, db);
-        
-        return sock.sendMessage(from, { text: msg });
+        return sock.sendMessage(from, { text: `⚔️ *ARMAMENTO ALTERADO!*\n${troca.antigo ? `📥 A arma antiga (${antigoNome || troca.antigo}) voltou à mochila.\n` : ''}🗡️ Você agora empunha: *${dados.nome}*!` });
     }
+
 
     // 💪 --- UPAR (Distribuir Pontos) ---
     if (command === 'upar') {
@@ -137,32 +90,26 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
             let qtd = args[1] === undefined ? 1 : Number(args[1]);
             if (!Number.isSafeInteger(qtd) || qtd <= 0) return sock.sendMessage(from, { text: "❌ Informe uma quantidade inteira maior que zero." });
             if (!Number.isSafeInteger(500 * qtd) || !Number.isSafeInteger(250 * qtd)) return sock.sendMessage(from, { text: "❌ Quantidade acima do limite seguro." });
+            const previa = ganharXp({ ...p }, 250 * qtd);
+            if (!previa.ganho) return sock.sendMessage(from, { text: "❌ Não há XP a receber neste nível ou a ficha requer revisão. Nenhum ouro cobrado." });
+            qtd = Math.min(qtd, Math.ceil(previa.ganho / 250));
             let custoTotal = 500 * qtd;
             let xpGanha = 250 * qtd;
 
             if (p.moedas < custoTotal) return sock.sendMessage(from, {text:`❌ Falta Ouro!\n\nTreinar ${qtd}x custa *${custoTotal}g*.\n(Seu ouro: ${p.moedas})`});
             
             p.moedas -= custoTotal;
-            p.xp += xpGanha;
-            
-            // Verifica Level Up rápido
-            let upou = 0;
-            let nivelMaximo = 50 + ((p.rebirth || 0) * 100);
-            while (p.xp >= p.nivel * 500 && p.nivel < nivelMaximo) {
-                 p.xp -= p.nivel * 500;
-                 p.nivel++; 
-                 p.pontos += 5;
-                 upou++;
-            }
-            if (upou > 0) {
-                 let s = calcularStatus(p, climaGlobal);
-                 // Como em .upar, o treino não pode reabastecer vida/mana durante uma luta.
-                 if (!p.combate?.ativo) {
-                     p.hp = s.maxHp; p.mp = s.maxMp;
-                 }
+            const xp = ganharXp(p, xpGanha);
+            const upou = xp.niveis;
+            // Contrato anterior: treino pago fora de combate recupera HP/MP ao
+            // subir. Nenhuma cura se há combate ou masmorra ativa.
+            if (upou > 0 && !p.combate?.ativo && !p.dungeon_estado) {
+                const status = calcularStatus(p, climaGlobal);
+                p.hp = status.maxHp;
+                p.mp = status.maxMp;
             }
             salvarJogadores(playersPath, db);
-            let msg = `💪 Você suou a camisa! +${xpGanha} XP. (Pagou ${custoTotal}g)`;
+            let msg = `💪 Você suou a camisa! +${xp.ganho} XP. (Pagou ${custoTotal}g)`;
             if (upou > 0) msg += `\n🎉 LEVEL UP! Você subiu ${upou} nível(is)! (Nvl ${p.nivel})`;
             return sock.sendMessage(from, {text: msg});
         }
@@ -241,16 +188,8 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
             5: "Entidade Cósmica"
         };
 
-        // Bônus escalonado: quanto maior o rebirth, mais status ganha
-        const BONUS_POR_REBIRTH = {
-            0: 10,  // Rebirth 0→1: +10 cada stat
-            1: 15,  // Rebirth 1→2: +15 cada stat
-            2: 20,  // Rebirth 2→3: +20 cada stat
-            3: 25,  // Rebirth 3→4: +25 cada stat
-            4: 30   // Rebirth 4→5: +30 cada stat
-        };
-
-        let rebirthAtual = p.rebirth || 0;
+        const rebirthAtual = p.rebirth ?? 0;
+        if (!Number.isSafeInteger(rebirthAtual) || rebirthAtual < 0) return sock.sendMessage(from, { text: "⚠️ Renascimento da ficha precisa de revisão." });
 
         // Regras de Requisito
         let reqNivel = 50;
@@ -260,7 +199,9 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
         // Custo escalonado
         let custoOuro = 100000 + (rebirthAtual * 50000);
 
-        let bonusStats = BONUS_POR_REBIRTH[rebirthAtual] || 30;
+        const bonusAnterior = bonusRebirthAcumulado(rebirthAtual);
+        const bonusTotal = bonusRebirthAcumulado(rebirthAtual + 1);
+        const bonusStats = bonusTotal - bonusAnterior;
         let novoTitulo = TITULOS_REBIRTH[rebirthAtual + 1] || "???";
         let nivelMaxNovo = 50 + ((rebirthAtual + 1) * 100);
 
@@ -285,7 +226,7 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
 💰 Ouro: ${p.moedas}/${custoOuro}
 
 🎁 *O QUE VOCÊ GANHA:*
-💪 +${bonusStats} STR, INT, DEX, VIT (permanente)
+💪 +${bonusStats} STR, INT, DEX, VIT (permanente; total acumulado +${bonusTotal})
 🌟 Passivas Globais: +${(rebirthAtual + 1) * 20}% XP e +${(rebirthAtual + 1) * 10}% Ouro
 🏷️ Título: *${novoTitulo}*
 📈 Nível Máximo: ${nivelMaxNovo}
@@ -315,10 +256,10 @@ ${podeRenascer ? "👉 Digite *.rebirth confirmar* pra executar!" : ""}` });
         p.rebirth = rebirthAtual + 1;
         p.nivel = 1;
         p.xp = 0;
-        p.str = 5 + bonusStats;
-        p.int = 5 + bonusStats;
-        p.dex = 5 + bonusStats;
-        p.vit = 5 + bonusStats;
+        p.str = 5 + bonusTotal;
+        p.int = 5 + bonusTotal;
+        p.dex = 5 + bonusTotal;
+        p.vit = 5 + bonusTotal;
         p.pontos = 5;
         p.moedas -= custoOuro;
         
@@ -343,7 +284,7 @@ ${podeRenascer ? "👉 Digite *.rebirth confirmar* pra executar!" : ""}` });
 
 🔁 Rebirth: *${p.rebirth}*
 🏷️ Novo Título: *${novoTitulo}*
-💪 +${bonusStats} em todos os atributos!
+💪 +${bonusStats} em todos os atributos! (Total acumulado: +${bonusTotal})
 📈 Nível Máximo: ${nivelMaxNovo}
 🧠 Custo do Treinar Ponto resetado!
 
