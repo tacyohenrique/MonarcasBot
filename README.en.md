@@ -98,7 +98,7 @@ The commands below use their original spelling in the bot. Begin with `.classe` 
 | World | `.inv`, `.mochila`, `.dungeon`, `.viajar`, `.torre`, `.clima`, `.raid`, `.abrir`, `.quests`, `.pvp`, `.duelo`, `.duelar` | Inventory, regions, quests, dungeons, bosses and player duels. |
 | Economy | `.loja`, `.banco`, `.depositar`, `.sacar`, `.pix`, `.doar`, `.apostar`, `.vender` | Buying, selling, banking, transfers and bets using **virtual** RPG gold, never real money. |
 | Gathering and crafting | `.minerar`, `.forjar`, `.lenhar`, `.pescar`, `.coletar`, `.alquimia` | Collect resources, forge equipment and make potions. |
-| Images and videos | `.fig`, `.toimg`, `.tovid`, `.togif`, `.blur`, `.cinza`, `.inverter`, `.espelhar`, `.girar`, `.quote` | Stickers, conversions, effects and quotes. |
+| Images and videos | `.fig`, `.toimg`, `.tovid`, `.togif`, `.blur`, `.cinza`, `.inverter`, `.espelhar`, `.girar`, `.quote` | Stickers, conversions and effects. To create a quote, reply to your own message in this chat: the artwork is generated locally, without a photo or name. |
 | Audio | `.grave`, `.agudo`, `.rapido`, `.lento`, `.bass`, `.eco`, `.reverse`, `.chipmunk`, `.demonio` | Effects applied to a replied-to audio message. |
 | Utilities | `.dado`, `.roll`, `.d20`, `.sorteio`, `.moeda`, `.escolher` | Dice rolls, number draws, coin flips and random option selection. |
 | Administration (owner) | `.terremoto`, `.matar`, `.reviver`, `.gm`, `.admin`, `.dar`, `.gold`, `.xp`, `.reiniciar`, `.manutencao`, `.dormir`, `.banir`, `.desbanir`, `.whitelist`, `.blockgroup`, `.unblockgroup` | RPG administration, maintenance and access-control tools. |

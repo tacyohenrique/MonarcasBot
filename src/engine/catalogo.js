@@ -82,7 +82,7 @@ const comandos=Object.freeze([
  c('imagem','girar rotacionar','.girar graus','Gira imagem.'),
  c('imagem','toimg toimage tofoto','.toimg','Converte figurinha em imagem.'),
  c('imagem','tovid tovideo togif','.tovid','Converte figurinha em vídeo.'),
- c('imagem','quote frase citacao','.quote','Cria arte de citação fornecida.'),
+ c('imagem','quote frase citacao','.quote','Gera arte local de texto seu citado neste chat, sem foto ou nome.'),
  c('utilidades','dado roll','.dado lados / .d20','Rola um dado de 2 a 1000 lados.'),
  c('utilidades','sorteio sortear','.sorteio limite','Sorteia número inteiro.'),
  c('utilidades','moeda coinflip','.moeda','Sorteia cara ou coroa.'),
