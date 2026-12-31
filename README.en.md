@@ -89,6 +89,8 @@ The Node.js tests use a mock socket and synthetic data in temporary files. They 
 
 The [CI workflow](.github/workflows/ci.yml) uses Node.js 22 to check syntax in `index.js` and the modules in `src/`, install dependencies from the lockfile and run `npm test` on pushes and PRs to `main`. Dependency auditing can be run separately with `npm run audit`.
 
+The queue accepts new live and ephemeral messages with a command prefix, ignores history and view-once media, preserves order, and deduplicates recent IDs across reconnections within the same process. When overloaded, it asks the sender to retry. RPG features use atomic player writes, raid/PvP limits, preserved dungeon progress, and textual responses when the image API fails.
+
 The mock-socket suite does not establish that pairing, message delivery, permissions, reconnection or media processing work in real WhatsApp conversations. Validate real integrations only in an authorized test account and group.
 
 [Public Trello board](https://trello.com/b/vBWJFeCv)

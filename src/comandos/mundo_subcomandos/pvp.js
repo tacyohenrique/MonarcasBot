@@ -8,6 +8,16 @@ const CONVITE_EXPIRACAO = 2 * 60 * 1000; // 2 minutos
 const PVP_ATK_CAP = 500; // Cap de ATK no PvP (evita abuso de god mode)
 const PVP_DEF_CAP = 300; // Cap de DEF no PvP
 
+// O limite independe da direção do convite ou do nickname dos jogadores.
+function chaveDupla(a,b) {
+    return JSON.stringify([a,b].sort());
+}
+
+function jaDuelaramHoje(db,a,b,hoje) {
+    const limite = db._VARS_?.duelos;
+    return limite?.dia === hoje && limite.duplas.includes(chaveDupla(a,b));
+}
+
 // Busca jogador por nickname (exato ou parcial)
 function buscarPorNick(db, nick) {
     const nickLower = nick.toLowerCase();
@@ -98,14 +108,12 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
         convitesPendentes.delete(user);
 
         const hoje = diaAtual();
-        const dupla = [user, convite.desafianteId].sort();
-        const limite = db._VARS_?.duelos;
-        if (limite?.dia === hoje && limite.duplas.includes(JSON.stringify(dupla))) {
+        if (jaDuelaramHoje(db,user,convite.desafianteId,hoje)) {
             return sock.sendMessage(from, { text: "Esta dupla já duelou hoje. Voltem amanhã." });
         }
         db._VARS_ ??= {};
-        if (limite?.dia !== hoje) db._VARS_.duelos = { dia: hoje, duplas: [] };
-        db._VARS_.duelos.duplas.push(JSON.stringify(dupla));
+        if (db._VARS_.duelos?.dia !== hoje) db._VARS_.duelos = { dia: hoje, duplas: [] };
+        db._VARS_.duelos.duplas.push(chaveDupla(user,convite.desafianteId));
 
         const resultado = batalharPvP(desafiante, p, desafiante.nome, p.nome, climaGlobal);
         const nomeVenc = resultado.vencedor === 'A' ? desafiante.nome : p.nome;
@@ -199,6 +207,9 @@ async function pvp(sock, from, message, db, user, args, climaGlobal, playersPath
     const alvoDados = db[alvoId];
     if (!alvoDados) return sock.sendMessage(from, { text: '❌ Jogador não encontrado ou sem conta no RPG.' });
     if (alvoDados.combate?.ativo) return sock.sendMessage(from, { text: `❌ *${alvoDados.nome}* está em combate agora.` });
+    if (jaDuelaramHoje(db,user,alvoId,diaAtual())) {
+        return sock.sendMessage(from, { text: "Esta dupla já duelou hoje. Voltem amanhã." });
+    }
 
     // Verifica se já tem convite pendente para esse alvo
     if (convitesPendentes.has(alvoId)) {

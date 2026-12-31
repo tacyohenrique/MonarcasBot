@@ -1,5 +1,5 @@
 // 📂 src/comandos/social.js
-const fs = require('fs-extra');
+const { salvarJogadores } = require('../engine/jogadores');
 const { CLASSES } = require('../dados/constantes');
 const { calcularStatus } = require('../engine/sistemas');
 
@@ -52,7 +52,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 p.hp = stats.maxHp;
                 p.mp = stats.maxMp;
 
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: `🌟 *EVOLUÇÃO ALCANÇADA!* 🌟\n\nVocê despertou seu verdadeiro poder e se tornou um *${escolha.toUpperCase()}*!\nUse *.treinar skills* para ver suas habilidades divinas.` });
             }
 
@@ -121,7 +121,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         db[user].hp = stats.maxHp;
         db[user].mp = stats.maxMp;
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `✅ *CONTA CRIADA!* \nBem-vindo, ${pushName}! Você é um ${escolha.toUpperCase()}.\n\nUse *.explorar* para começar!` });
     }
 
@@ -137,7 +137,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         if (novoNome.length > 25) return sock.sendMessage(from, { text: "❌ Nome muito longo! Máximo 25 letras." });
 
         db[user].nome = novoNome;
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         
         return sock.sendMessage(from, { text: `✅ Identidade atualizada!\nAgora você é: *${novoNome}*` });
     }
@@ -243,7 +243,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 capacidade: 5
             };
             
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `🛡️ *GUILDA FUNDADA!* \nBem-vindo à liderança da *${nomeGuilda}*!` });
         }
 
@@ -264,7 +264,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
             g.membros.push(user);
             p.guilda = nomeAlvo;
             
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `🛡️ Você entrou na guilda *${g.nome}*!` });
         }
 
@@ -278,13 +278,13 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
             const guilda = db.guildas[p.guilda];
             if (!guilda) {
                 p.guilda = null;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais. Seu vínculo foi removido." });
             }
             p.moedas -= valor;
             guilda.cofre = (guilda.cofre || 0) + valor;
             
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `✅ Doou ${valor}g para o cofre da guilda.` });
         }
 
@@ -298,7 +298,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         if (acao === 'sair') {
             if (!p.guilda) return sock.sendMessage(from, { text: "❌ Você não está em uma guilda." });
             let g = db.guildas[p.guilda];
-            if (!g) { p.guilda = null; fs.writeJsonSync(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais. Seu vínculo foi removido." }); }
+            if (!g) { p.guilda = null; salvarJogadores(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais. Seu vínculo foi removido." }); }
 
             // Remove da lista de membros
             g.membros = g.membros.filter(m => m !== user);
@@ -313,11 +313,11 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                     if (jogador.guilda === g.nome) jogador.guilda = null;
                 });
 
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: "🛡️ O Líder saiu. A guilda foi dissolvida." });
             }
 
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: "🛡️ Você saiu da guilda." });
         }
 
@@ -325,7 +325,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         if (acao === 'nova_quest' || acao === 'quest_criar') {
             if (!p.guilda) return sock.sendMessage(from, { text: "❌ Você não está em uma guilda." });
             let g = db.guildas[p.guilda];
-            if (!g) { p.guilda = null; fs.writeJsonSync(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais." }); }
+            if (!g) { p.guilda = null; salvarJogadores(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais." }); }
             if (user !== g.liderId) return sock.sendMessage(from, { text: "🚫 Apenas o Líder pode criar missões." });
 
             // Sintaxe: .guilda nova_quest slime 10 100 200 1
@@ -359,7 +359,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 desc: `O Líder ordenou: Matem ${qtdAlvo}x ${mobAlvo}!`
             });
 
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `📜 *QUEST PUBLICADA!*\nAlvo: ${mobAlvo}\nPrêmio: ${ouroPremio}g | ${xpPremio} XP` });
         }
 
@@ -367,7 +367,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         if (acao === 'quests') {
             if (!p.guilda) return sock.sendMessage(from, { text: "❌ Você não está em uma guilda." });
             let g = db.guildas[p.guilda];
-            if (!g) { p.guilda = null; fs.writeJsonSync(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais." }); }
+            if (!g) { p.guilda = null; salvarJogadores(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais." }); }
 
             if (!args[1]) {
                 if (!g.quests || g.quests.length === 0) return sock.sendMessage(from, { text: "💤 Nenhuma missão ativa." });
@@ -400,7 +400,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                     guildaNome: g.nome
                 };
                 
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: `✅ Missão da Guilda aceita!\nHonre o clã ${g.nome}!` });
             }
         }
@@ -409,7 +409,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         if (acao === 'buffs') {
             if (!p.guilda) return sock.sendMessage(from, { text: "❌ Você não está em uma guilda." });
             let g = db.guildas[p.guilda];
-            if (!g) { p.guilda = null; fs.writeJsonSync(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais." }); }
+            if (!g) { p.guilda = null; salvarJogadores(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais." }); }
             
             let capAtual = g.capacidade || 5;
             let xpAtual = g.buff_xp || 0;
@@ -435,7 +435,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
         if (acao === 'upar') {
             if (!p.guilda) return sock.sendMessage(from, { text: "❌ Você não está em uma guilda." });
             let g = db.guildas[p.guilda];
-            if (!g) { p.guilda = null; fs.writeJsonSync(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais." }); }
+            if (!g) { p.guilda = null; salvarJogadores(playersPath, db); return sock.sendMessage(from, { text: "❌ Sua guilda não existe mais." }); }
             
             if (user !== g.liderId && (!g.viceLideres || !g.viceLideres.includes(user))) {
                 return sock.sendMessage(from, { text: "🚫 Apenas o Líder ou Vice-Líder podem usar o cofre para upar a guilda." });
@@ -454,7 +454,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 
                 g.cofre -= custo;
                 g.capacidade += 1;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: `✅ *CAPACIDADE AUMENTADA!* \nA guilda agora suporta ${g.capacidade} membros.` });
             }
 
@@ -467,7 +467,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 
                 g.cofre -= custo;
                 g.buff_xp += 5;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: `✅ *BUFF DE XP EVOLUÍDO!* \nBônus atual: +${g.buff_xp}% em todas as fontes.` });
             }
 
@@ -480,7 +480,7 @@ async function comandosSocial(sock, from, message, db, user, command, args, clim
                 
                 g.cofre -= custo;
                 g.buff_dinheiro += 5;
-                fs.writeJsonSync(playersPath, db);
+                salvarJogadores(playersPath, db);
                 return sock.sendMessage(from, { text: `✅ *BUFF DE OURO EVOLUÍDO!* \nBônus atual: +${g.buff_dinheiro}% em todas as fontes.` });
             }
         }

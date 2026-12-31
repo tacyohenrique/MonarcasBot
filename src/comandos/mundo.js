@@ -30,7 +30,8 @@ const { quests } = require('./mundo_subcomandos/quests');
 async function comandosMundo(sock, from, message, db, user, command, args, climaGlobal, playersPath) {
     let p = db[user];
     if (!p) {
-        if (["inv", "inventario", "dungeon", "masmorra", "torre", "viajar", "raid", "pvp", "duelo"].includes(command)) {
+        if (["raid", "boss"].includes(command) && (args[0] || "").toLowerCase() === "ajuda") return await raid(sock, from, message, db, user, args, playersPath, climaGlobal);
+        if (["inv", "inventario", "mochila", "dungeon", "masmorra", "torre", "viajar", "raid", "boss", "pvp", "duelo", "duelar", "abrir", "quests", "quest", "missoes", "missao"].includes(command)) {
             return sock.sendMessage(from, { text: "Crie sua conta primeiro com .classe." });
         }
         return false;
@@ -46,6 +47,7 @@ async function comandosMundo(sock, from, message, db, user, command, args, clima
         case "duelar":
             return await duelo(sock, from, message, db, user, args, climaGlobal, playersPath);
         case "inv":
+        case "inventario":
         case "mochila":
             return await inventario(sock, from, message, db, user);
         case "viajar":

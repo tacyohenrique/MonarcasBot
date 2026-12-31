@@ -1,5 +1,5 @@
 // 📂 src/comandos/trabalho.js
-const fs = require('fs-extra');
+const { salvarJogadores } = require('../engine/jogadores');
 const { ITENS, POCOES, RECEITAS, CLASSES } = require('../dados/constantes');
 
 // Configuração de Cooldowns (em milissegundos)
@@ -100,7 +100,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         // CHECK DE QUEST
         verificarQuest(p, 'coleta_minerio', sock, from, db);
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         await sock.sendMessage(from, { text: `⛏️ Você cavou e encontrou:\n*${qtd}x ${item.toUpperCase()}* (+10 XP)` });
         return true;
     }
@@ -149,11 +149,11 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
 
         if (r.tipo === 'chave' || r.tipo === 'material') {
             mats[item] = (mats[item] || 0) + 1;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `🔥 *FORJADO!*\nVocê criou: *${r.nome}*!` });
         } else {
             mats[item] = (mats[item] || 0) + 1;
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `🔥 *FORJADO!* A lâmina brilha...\nVocê adicionou *${r.nome}* à sua mochila!\n_(Use .equipar ${item} para usar)_` });
         }
     }
@@ -198,7 +198,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         // CHECK DE QUEST (Importante: O nome da ação deve bater com o 'alvo' no constantes.js)
         verificarQuest(p, 'coleta_madeira', sock, from, db);
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: msg });
     }
 
@@ -214,7 +214,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
             let armaSecreta = "Tridente de Poseidon (LENDÁRIA)";
             if (p.classe === 'necromante') armaSecreta = "Foice do Leviatã (LENDÁRIA)";
             p.equip = { nome: armaSecreta, atk: 500, def: 100, hp: 500 };
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `🌊😱 *O MAR TREMEU...*\nVocê pescou algo divino: *${armaSecreta}*!` });
         }
 
@@ -238,7 +238,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         // CHECK DE QUEST
         verificarQuest(p, 'coleta_peixe', sock, from, db);
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         await sock.sendMessage(from, { text: `🎣 Pesca: ${msg}` });
         return true;
     }
@@ -275,7 +275,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
         // Aqui usei 'coleta_erva' genérico. Se quiser específico por tipo, teria que mudar a lógica.
         verificarQuest(p, 'coleta_erva', sock, from, db);
 
-        fs.writeJsonSync(playersPath, db);
+        salvarJogadores(playersPath, db);
         return sock.sendMessage(from, { text: `🌿 Você explorou a mata e achou:\n${qtd}x *${nomeBonito.toUpperCase()}*` });
     }
 
@@ -318,7 +318,7 @@ async function comandosTrabalho(sock, from, message, db, user, command, args, pl
             }
             p.xp += ganhoXp;
 
-            fs.writeJsonSync(playersPath, db);
+            salvarJogadores(playersPath, db);
             return sock.sendMessage(from, { text: `⚗️ *SUCESSO!* A mistura ferveu...\nVocê criou 1x *${receita.nome}*!` });
         } else {
             return sock.sendMessage(from, { text: "❌ Ingredientes insuficientes." });

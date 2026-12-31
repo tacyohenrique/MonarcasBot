@@ -53,6 +53,8 @@ if (!GLOBAL_CONFIG || !GLOBAL_CONFIG.NUMERO_DONO) {
 const { CLIMAS } = require('./src/dados/constantes');
 const { respostaDesconhecido, responderErro } = require('./src/engine/respostas');
 const { salvarJogadores } = require('./src/engine/jogadores');
+const { criarFilaMensagens, criarFluxoMensagens } = require('./src/engine/mensagens');
+const filaMensagens = criarFilaMensagens();
 
 // Comandos Modularizados - RPG
 const { comandosAdmin }      = require('./src/comandos/admin');
@@ -104,12 +106,6 @@ function checkRateLimit(user) {
     return true;
 }
 
-function isRestrictedMedia(message) {
-    return Boolean(message.viewOnceMessage || message.viewOnceMessageV2 ||
-        message.viewOnceMessageV2Extension || message.imageMessage?.viewOnce ||
-        message.videoMessage?.viewOnce || message.audioMessage?.viewOnce);
-}
-
 let reconnectTimer = null;
 let isStarting = false;
 
@@ -135,6 +131,28 @@ async function start() {
         });
 
         sock.ev.on('creds.update', saveCreds);
+        const fluxo = criarFluxoMensagens({
+            fila: filaMensagens,
+            processar: processarMensagem,
+            aoErro: (mensagem, erro) => responderErro(sock, mensagem?.key?.remoteJid, erro)
+                .catch(falha => logger.error(falha.message)),
+            aoSobrecarga: (mensagem, quantidade) => {
+                logger.warn(`Fila de comandos cheia: ${quantidade} pedido(s) recusado(s) neste lote.`);
+                // Não responder a quem já seria bloqueado pelo modo manutenção.
+                const caminho = path.join(__dirname, 'src', 'dados', 'permissoes.json');
+                const permissoes = fs.existsSync(caminho) ? fs.readJsonSync(caminho) : {};
+                const user = mensagem.key.fromMe ? GLOBAL_CONFIG.NUMERO_DONO : mensagem.key.participant || mensagem.key.remoteJid;
+                const dono = mensagem.key.fromMe || user === GLOBAL_CONFIG.NUMERO_DONO ||
+                    user.split('@')[0] === GLOBAL_CONFIG.NUMERO_DONO.split('@')[0];
+                if (permissoes.blockedGroups?.includes(mensagem.key.remoteJid)) return;
+                if (!dono && (permissoes.blacklist?.some(b => {
+                    const base = b.split('@')[0];
+                    return user.includes(base) || user.includes(base.slice(-8));
+                }) || (permissoes.ownerOnly && !permissoes.whitelist?.includes(user)))) return;
+                return sock.sendMessage(mensagem.key.remoteJid, { text: `⏳ O bot está ocupado (${quantidade} pedido(s) não processado(s)). Tente novamente em instantes.` });
+            }
+        });
+
 
         // CONEXÃO
         sock.ev.on('connection.update', (update) => {
@@ -146,6 +164,7 @@ async function start() {
             }
             
             if (connection === 'open') {
+                fluxo.abriu();
                 isStarting = false;
                 if (reconnectTimer) {
                     clearTimeout(reconnectTimer);
@@ -158,6 +177,7 @@ async function start() {
             }
             
             if (connection === 'close') {
+                fluxo.fechou();
                 isStarting = false;
                 const error = lastDisconnect?.error;
                 const statusCode = error?.output?.statusCode ?? error?.statusCode;
@@ -186,13 +206,9 @@ async function start() {
         });
 
         // ESCUTA DE MENSAGENS
-        sock.ev.on('messages.upsert', async m => {
-            try {
-                if (!Array.isArray(m.messages) || m.messages.length === 0) return;
-                const msg = m.messages[0];
-                if (!msg.message || msg.key.remoteJid === 'status@broadcast' ||
-                    msg.message.protocolMessage || isRestrictedMedia(msg.message)) return;
+        sock.ev.on('messages.upsert', fluxo.receber);
 
+        async function processarMensagem(msg) {
                 const from = msg.key.remoteJid;
 
                 // ======================================================
@@ -231,7 +247,6 @@ async function start() {
                 let quotedType = null;
 
                 if (quotedMessage) {
-                    if (isRestrictedMedia(quotedMessage)) return;
                     if (quotedMessage.imageMessage) { quotedMsg = quotedMessage.imageMessage; quotedType = 'imageMessage'; }
                     else if (quotedMessage.videoMessage) { quotedMsg = quotedMessage.videoMessage; quotedType = 'videoMessage'; }
                     else if (quotedMessage.audioMessage) { quotedMsg = quotedMessage.audioMessage; quotedType = 'audioMessage'; }
@@ -377,11 +392,7 @@ async function start() {
                 }
 
                 await sock.sendMessage(from, { text: respostaDesconhecido(command, Boolean(db[user])) });
-            } catch (err) {
-                const mensagem = m.messages?.[0];
-                await responderErro(sock, mensagem?.key?.remoteJid, err).catch(falha => logger.error(falha.message));
-            }
-        });
+        }
 
     } catch (err) {
         isStarting = false;

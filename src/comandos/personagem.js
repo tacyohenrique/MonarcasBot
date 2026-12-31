@@ -156,7 +156,10 @@ async function comandosPersonagem(sock, from, message, db, user, command, args, 
             }
             if (upou > 0) {
                  let s = calcularStatus(p, climaGlobal);
-                 p.hp = s.maxHp; p.mp = s.maxMp;
+                 // Como em .upar, o treino não pode reabastecer vida/mana durante uma luta.
+                 if (!p.combate?.ativo) {
+                     p.hp = s.maxHp; p.mp = s.maxMp;
+                 }
             }
             salvarJogadores(playersPath, db);
             let msg = `💪 Você suou a camisa! +${xpGanha} XP. (Pagou ${custoTotal}g)`;

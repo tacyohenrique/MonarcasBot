@@ -1,5 +1,5 @@
 // 📂 src/comandos/mundo_subcomandos/abrir.js
-const fs = require("fs-extra");
+const { salvarJogadores } = require('../../engine/jogadores');
 const { LOOT_ITEMS, CLASSES } = require("../../dados/constantes");
 
 async function abrirCaixa(sock, from, message, db, user, args, playersPath) {
@@ -59,7 +59,7 @@ async function abrirCaixa(sock, from, message, db, user, args, playersPath) {
     let diamanteGanho = Math.floor(Math.random() * 3) + 1; // 1 a 3 diamantes
     p.materiais['diamante'] = (p.materiais['diamante'] || 0) + diamanteGanho;
 
-    fs.writeJsonSync(playersPath, db);
+    salvarJogadores(playersPath, db);
     
     let adjetivoRaridade = tipoCaixa.charAt(0).toUpperCase() + tipoCaixa.slice(1);
     
