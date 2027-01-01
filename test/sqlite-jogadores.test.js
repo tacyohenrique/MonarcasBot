@@ -151,3 +151,18 @@ test('MB-043: economia executa comandos e suspense no SQLite sem perder outro jo
     assert.equal(lerJogadores(db).b.moedas,400);
     assert.equal(lerJogadores(db).b.banco,240);
 });
+
+test('MB-043.1: depositar após aviso pendente usa snapshot SQLite recarregado', async t => {
+    const { comandosEconomia } = require('../src/comandos/economia');
+    const { db } = ambiente(t); prepararJogadores(db);
+    const jogador = ficha(1); jogador.moedas = 1000; jogador.banco = 0;
+    const inicial = lerJogadores(db); inicial.a = jogador; salvarJogadores(db, inicial);
+    Math.random = t.mock.method(Math, 'random', () => 0.1);
+    const command = (cmd, args, sock) => comandosEconomia(sock, 'sala-a', { key: { id: cmd }, messageTimestamp: 100, message: {} }, lerJogadores(db), 'a', cmd, args, db);
+    await command('apostar', ['moeda', '100', 'cara'], { sendMessage: async () => { throw Error('offline'); } });
+    assert.equal(lerJogadores(db).a.moedas, 1100);
+    await command('depositar', ['50'], { sendMessage: async () => true });
+    assert.equal(lerJogadores(db).a.moedas, 1050);
+    assert.equal(lerJogadores(db).a.banco, 50);
+    assert.equal(lerJogadores(db).a.apostasLiquidadas.pendentes.length, 0);
+});

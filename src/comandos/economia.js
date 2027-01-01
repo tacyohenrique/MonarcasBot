@@ -67,8 +67,11 @@ async function comandosEconomia(sock, from, message, db, user, command, args, pl
         for (const pendente of [...p.apostasLiquidadas.pendentes].filter(r => r.from === from)) {
             await tentarAvisoPendente(sock, playersPath, user, pendente);
         }
-        p = (require('../engine/jogadores').lerJogadores(playersPath))[user];
-        db[user] = p;
+        // concluirAviso grava um snapshot novo. Reutilizar o objeto recebido pelo
+        // comando mantém a versão anterior no WeakMap do adaptador SQLite e faz
+        // a próxima gravação conflitar mesmo sem outro comando concorrente.
+        db = require('../engine/jogadores').lerJogadores(playersPath);
+        p = db[user];
     }
     
     // 🏪 --- LOJA GERAL E ANIMAIS ---
