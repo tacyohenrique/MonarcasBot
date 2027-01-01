@@ -24,9 +24,30 @@ async function cenaBatalha({ classe, inimigo, local, nome, nomeInimigo, hp, maxh
         const w = 174 * Math.min(1,numero(atual)/Math.max(1,numero(max)));
         return '<rect x="'+x+'" y="'+y+'" width="174" height="6" rx="3" fill="#535568"/><rect x="'+x+'" y="'+y+'" width="'+w+'" height="6" rx="3" fill="'+cor+'"/>';
     };
-    const nomeCurto = s => escapar([...String(s)].slice(0,23).join(''));
+    // Mede a tinta com o mesmo rasterizador e a mesma fonte do HUD, não por letras.
+    async function ajustarNome(valor, largura) {
+        const partes = [];
+        for (const {segment} of new Intl.Segmenter('pt', {granularity:'grapheme'}).segment(String(valor))) {
+            partes.push(segment);
+            if (partes.length === 24) break;
+        }
+        const cabe = async texto => {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="768" height="28"><text x="12" y="20" font-family="sans-serif" font-size="15">'+escapar(texto)+'</text></svg>';
+            const inicio = 12 + largura;
+            const alfa = await sharp(Buffer.from(svg)).extract({left:inicio, top:0, width:768-inicio, height:28}).extractChannel('alpha').raw().toBuffer();
+            return !alfa.some(Boolean);
+        };
+        if (partes.length < 24 && await cabe(partes.join(''))) return escapar(partes.join(''));
+        let lo = 0, hi = Math.min(23, partes.length);
+        while (lo < hi) {
+            const n = Math.ceil((lo + hi) / 2);
+            if (await cabe(partes.slice(0,n).join('')+'…')) lo=n; else hi=n-1;
+        }
+        return escapar(partes.slice(0,lo).join('')+'…');
+    }
+    const [jogador, adversario] = await Promise.all([ajustarNome(nome,354), ajustarNome(nomeInimigo,210)]);
     const hud = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="73" fill="#171925" fill-opacity=".94"/><g font-family="sans-serif" fill="white">'
-        + '<text x="12" y="20" font-size="15">'+nomeCurto(nome)+'</text><text x="378" y="20" font-size="15">'+nomeCurto(nomeInimigo)+'</text>'
+        + '<text x="12" y="20" font-size="15">'+jogador+'</text><text x="378" y="20" font-size="15">'+adversario+'</text>'
         + '<text x="12" y="37" font-size="12">HP '+numero(hp)+'/'+numero(maxhp)+' · MP '+numero(mp)+'/'+numero(maxmp)+'</text>'
         + '<text x="378" y="37" font-size="12">HP '+numero(hpInimigo)+'/'+numero(maxHpInimigo)+'</text></g>'
         + barra(12,45,hp,maxhp,'#85df91') + barra(12,56,mp,maxmp,'#73baf5') + barra(378,45,hpInimigo,maxHpInimigo,'#e99286') + '</svg>';
